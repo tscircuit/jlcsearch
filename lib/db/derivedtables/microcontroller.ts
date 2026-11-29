@@ -1,12 +1,14 @@
 import { parseAndConvertSiUnit } from "lib/util/parse-and-convert-si-unit"
 import type { DerivedTableSpec } from "./types"
 import { extractMinQPrice } from "lib/util/extract-min-quantity-price"
+import { readManufacturer } from "lib/util/read-manufacturer"
 import { BaseComponent } from "./component-base"
 import { getMicrocontrollerUsbOverride } from "./microcontroller-usb"
 import { getMicrocontrollerInterfaces } from "./microcontroller-interfaces"
 
 export interface Microcontroller extends BaseComponent {
   // Extra columns
+  manufacturer: string | null
   package: string
   cpu_core: string | null
   cpu_speed_hz: number | null
@@ -38,6 +40,7 @@ export interface Microcontroller extends BaseComponent {
 export const microcontrollerTableSpec: DerivedTableSpec<Microcontroller> = {
   tableName: "microcontroller",
   extraColumns: [
+    { name: "manufacturer", type: "text" },
     { name: "package", type: "text" },
     { name: "cpu_core", type: "text" },
     { name: "cpu_speed_hz", type: "real" },
@@ -66,6 +69,12 @@ export const microcontrollerTableSpec: DerivedTableSpec<Microcontroller> = {
     { name: "dac_resolution_bits", type: "integer" },
     { name: "is_basic", type: "boolean" },
     { name: "is_preferred", type: "boolean" },
+  ],
+  indexes: [
+    {
+      name: "idx_microcontroller_manufacturer_stock",
+      columns: ["manufacturer", "stock"],
+    },
   ],
   listCandidateComponents: (db) =>
     db
@@ -215,6 +224,7 @@ export const microcontrollerTableSpec: DerivedTableSpec<Microcontroller> = {
       return {
         lcsc: c.lcsc,
         mfr: c.mfr,
+        manufacturer: readManufacturer(extra),
         description: c.description,
         stock: c.stock,
         price1: extractMinQPrice(c.price),

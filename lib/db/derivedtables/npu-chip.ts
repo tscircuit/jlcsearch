@@ -1,5 +1,6 @@
 import { sql } from "kysely"
 import { extractMinQPrice } from "lib/util/extract-min-quantity-price"
+import { readManufacturer } from "lib/util/read-manufacturer"
 import type { BaseComponent } from "./component-base"
 import type { DerivedTableSpec } from "./types"
 
@@ -440,22 +441,6 @@ const readAttributes = (
   return attributes && typeof attributes === "object"
     ? (attributes as Record<string, unknown>)
     : {}
-}
-
-const readManufacturer = (extra: Record<string, unknown>): string | null => {
-  const manufacturer = extra.manufacturer
-  if (typeof manufacturer === "string" && manufacturer.trim()) {
-    return manufacturer.trim()
-  }
-  if (manufacturer && typeof manufacturer === "object") {
-    const name = (manufacturer as Record<string, unknown>).name
-    if (typeof name === "string" && name.trim()) return name.trim()
-  }
-
-  const fallback = extra.manufacturer_name ?? extra.brand
-  return typeof fallback === "string" && fallback.trim()
-    ? fallback.trim()
-    : null
 }
 
 const findSemanticAlias = (text: string): string | null => {

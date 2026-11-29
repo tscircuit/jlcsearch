@@ -279,6 +279,7 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
     helpText:
       "Combine interface filters to require all selected capabilities. USB Host means on-chip host/OTG support; unverified host capability is excluded from Yes and No.",
     filters: {
+      manufacturer: { field: "manufacturer", type: "string" },
       package: { field: "package", type: "string" },
       has_usb: { field: "has_usb", type: "boolean" },
       has_usb_host: { field: "has_usb_host", type: "boolean" },

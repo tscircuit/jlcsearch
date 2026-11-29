@@ -110,6 +110,10 @@ describe("buildDerivedSyncDatabase", () => {
     }
     insert.run(100, categories[0], "STM32G071CBT6")
     insert.run(101, "USB ICs", "STM32F103C8T6")
+    source.exec(`
+      INSERT INTO lcsc_components VALUES (1, unixepoch(), ' STMicroelectronics ', '{}', NULL, '');
+      UPDATE jlc_components SET manufacturer = '' WHERE lcsc = 100;
+    `)
     source.close()
 
     await buildDerivedSyncDatabase({
@@ -136,6 +140,13 @@ describe("buildDerivedSyncDatabase", () => {
       expect(
         output.query("SELECT COUNT(*) AS count FROM microcontroller").get(),
       ).toEqual({ count: 7 })
+      expect(
+        output
+          .query(
+            "SELECT manufacturer FROM microcontroller WHERE lcsc IN (1, 2, 100) ORDER BY lcsc",
+          )
+          .values(),
+      ).toEqual([["STMicroelectronics"], ["Example"], [null]])
     } finally {
       output.close()
     }
