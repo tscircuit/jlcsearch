@@ -832,6 +832,7 @@ export interface Microcontroller {
   has_watchdog: number | null;
   in_stock: number | null;
   lcsc: Generated<number | null>;
+  manufacturer: string | null;
   mfr: string | null;
   operating_temp_max: number | null;
   operating_temp_min: number | null;
