@@ -259,6 +259,98 @@ describe("buildDerivedSyncDatabase", () => {
     output.close()
   })
 
+  test("builds the led table including LED Indication - Discrete parts", async () => {
+    const { sourcePath, outputPath } = await createSourceDatabase()
+    const source = new Database(sourcePath)
+    source.exec("DELETE FROM lcsc_components; DELETE FROM jlc_components;")
+    const insert = source.prepare(`INSERT INTO jlc_components (
+      lcsc, fetched_at, present, sync_seen, category, subcategory, mfr,
+      package, joints, manufacturer, library_type, preferred, last_on_stock,
+      description, datasheet, stock, price, attributes
+    ) VALUES (
+      ?, unixepoch(), 1, 1, 'Optoelectronics', ?, ?, ?, 2, 'Kingbright',
+      ?, ?, unixepoch(), ?, '', 250, '1-9:0.15', ?
+    )`)
+    insert.run(
+      2286,
+      "LED Indication - Discrete",
+      "KT-0603R",
+      "0603",
+      "base",
+      1,
+      "Red 620~625nm 1.9~2.2V 20mA 0603 Light Emitting Diodes (LED) ROHS",
+      '{"Emitted Color":"Red","Forward Voltage":"2V","Forward Current":"20mA"}',
+    )
+    insert.run(
+      2290,
+      "LED Indication - Discrete",
+      "KT-0603W",
+      "0603",
+      "expand",
+      0,
+      "White 0603 LED ROHS",
+      '{"Emitted Color":"White","Forward Voltage":"3V"}',
+    )
+    insert.run(
+      2297,
+      "Light Emitting Diodes (LED)",
+      "KT-0805G",
+      "0805",
+      "base",
+      1,
+      "Green 0805 LED ROHS",
+      '{"Emitted Color":"Green","Forward Voltage":"2.1V"}',
+    )
+    source.close()
+
+    await buildDerivedSyncDatabase({
+      sourcePath,
+      outputPath,
+      tableNames: ["led"],
+      logger: () => {},
+    })
+
+    const output = new Database(outputPath, { readonly: true })
+    try {
+      const rows = output
+        .query(
+          "SELECT lcsc, mfr, package, color, in_stock, is_basic, is_preferred FROM led ORDER BY lcsc",
+        )
+        .all()
+      expect(rows).toEqual([
+        {
+          lcsc: 2286,
+          mfr: "KT-0603R",
+          package: "0603",
+          color: "red",
+          in_stock: 1,
+          is_basic: 1,
+          is_preferred: 1,
+        },
+        {
+          lcsc: 2290,
+          mfr: "KT-0603W",
+          package: "0603",
+          color: "white",
+          in_stock: 1,
+          is_basic: 0,
+          is_preferred: 0,
+        },
+        {
+          lcsc: 2297,
+          mfr: "KT-0805G",
+          package: "0805",
+          color: "green",
+          in_stock: 1,
+          is_basic: 1,
+          is_preferred: 1,
+        },
+      ])
+    } finally {
+      output.close()
+    }
+  })
+
   test("builds optical navigation sensors from mixed source-db-v2 categories", async () => {
     const { sourcePath, outputPath } = await createSourceDatabase()
     const source = new Database(sourcePath)
