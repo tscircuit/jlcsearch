@@ -133,3 +133,16 @@ test("catalog sync forwards its database and pacing to the shared rebuild", asyn
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test("default derived sync includes led and refreshes /leds/list.json", () => {
+  const defaultDerivedTables = workflow.jobs.sync.env?.DERIVED_TABLES_LIST ?? ""
+  expect(defaultDerivedTables).toMatch(/['", ]led['", ]/)
+
+  const cacheRefreshStep = workflow.jobs.sync.steps.find(
+    (step) => step.name === "Refresh and verify the production API cache",
+  )
+  expect(cacheRefreshStep?.run).toContain(
+    "https://jlcsearch.tscircuit.com/leds/list.json",
+  )
+  expect(cacheRefreshStep?.run).toContain(".leds | length")
+})
