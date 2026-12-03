@@ -517,9 +517,9 @@ jobs:
 
             verify_component_response() {
               local response_file="$1"
-              if [[ "${expected_stock}" == "unknown" || "${expected_stock}" == "0" ]]; then
+              if [[ "${expected_stock}" == "unknown" ]]; then
                 jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" \
-                  '(.components | type == "array") and all(.components[]; .lcsc != $lcsc)' "${response_file}"
+                  '[.components[] | select(.lcsc == $lcsc)] | length == 1 and .[0].stock == null' "${response_file}"
               else
                 jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" --argjson stock "${expected_stock}" \
                   '[.components[] | select(.lcsc == $lcsc)] | length == 1 and .[0].stock == $stock' "${response_file}"

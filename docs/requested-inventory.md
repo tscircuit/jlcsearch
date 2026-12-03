@@ -21,8 +21,10 @@ for parts absent from the upstream snapshot. Stock also updates every existing
 category table through the normal stock-sync policy. Exact API responses bypass
 cached empty results and preserve `stock: null` for unknown data and `stock: 0`
 for a confirmed zero. Verified exact stock expires after six hours without a
-successful refresh. The response includes `stock_checked_at` when available.
-Broad text searches continue filtering for positive stock.
+successful refresh, falling back to any fresher live category observation within
+the database stock policy (`max_age_seconds`) before reporting `stock: null`.
+The response includes `stock_checked_at` when available. Broad text searches
+continue filtering for positive stock.
 
 A first lookup enrolls a new part; it does not synchronously call JLCPCB. Until
 the next successful scheduled refresh it returns existing catalog stock, or an
