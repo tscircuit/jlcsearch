@@ -125,6 +125,35 @@ export async function requestStock(db: StockDatabase, lcsc: number) {
     .run()
 }
 
+const isMissingLiveStockTable = (error: unknown): boolean =>
+  error instanceof Error &&
+  /no such table: _jlcsearch_(?:live_stock|stock_policy)/i.test(error.message)
+
+interface LiveStockObservation {
+  observed_stock: number | null
+  checked_at: number
+  max_age_seconds: number
+}
+
+async function readLiveStockObservation(
+  db: StockDatabase,
+  lcsc: number,
+): Promise<LiveStockObservation | null> {
+  try {
+    const row = await db
+      .prepare(`SELECT o.observed_stock, o.checked_at, p.max_age_seconds
+      FROM _jlcsearch_live_stock AS o
+      JOIN _jlcsearch_stock_policy AS p ON p.id = 1
+      WHERE o.lcsc = ?`)
+      .bind(lcsc)
+      .first<LiveStockObservation>()
+    return row ?? null
+  } catch (error) {
+    if (isMissingLiveStockTable(error)) return null
+    throw error
+  }
+}
+
 export async function readRequestedStock(db: StockDatabase, lcsc: number) {
   const row = await db
     .prepare(`SELECT component_json, verified_at FROM _jlcsearch_requested_parts
@@ -133,12 +162,31 @@ export async function readRequestedStock(db: StockDatabase, lcsc: number) {
     .first<{ component_json: string; verified_at: number }>()
   if (!row) return null
   const component: VerifiedComponent = JSON.parse(row.component_json)
+  const nowSec = Math.floor(Date.now() / 1000)
+  const exactFresh = row.verified_at >= nowSec - EXACT_STOCK_MAX_AGE
+  const live = await readLiveStockObservation(db, lcsc)
+  const liveFresh =
+    live !== null && live.checked_at >= nowSec - live.max_age_seconds
+
+  let stock: number | null
+  let checkedAt: number
+  if (live !== null && live.checked_at > row.verified_at) {
+    stock = liveFresh ? live.observed_stock : null
+    checkedAt = live.checked_at
+  } else if (exactFresh) {
+    stock = component.stock
+    checkedAt = row.verified_at
+  } else if (liveFresh) {
+    stock = live.observed_stock
+    checkedAt = live.checked_at
+  } else {
+    stock = null
+    checkedAt = row.verified_at
+  }
+
   return {
     ...component,
-    stock:
-      row.verified_at >= Math.floor(Date.now() / 1000) - EXACT_STOCK_MAX_AGE
-        ? component.stock
-        : null,
-    stock_checked_at: new Date(row.verified_at * 1000).toISOString(),
+    stock,
+    stock_checked_at: new Date(checkedAt * 1000).toISOString(),
   }
 }
