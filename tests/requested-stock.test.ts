@@ -211,3 +211,149 @@ test("JLCPCB's null-list empty result is unknown, not a pipeline failure or zero
     db.close()
   }
 })
+
+test("stale exact verification uses current live stock without resurrecting superseded or expired rows", async () => {
+  const { db, d1 } = await fixture()
+  try {
+    const now = Math.floor(Date.now() / 1000)
+    const seed = (verifiedAt: number, stock: number) => {
+      db.query(
+        `INSERT OR REPLACE INTO _jlcsearch_requested_parts
+          (lcsc, requested_at, attempted_at, verified_at, component_json)
+         VALUES (7512, ?, ?, ?, ?)`,
+      ).run(
+        verifiedAt,
+        verifiedAt,
+        verifiedAt,
+        JSON.stringify({
+          lcsc: 7512,
+          mfr: "ULN2003ADR",
+          package: "SOIC-16",
+          description: "ULN2003ADR",
+          is_basic: true,
+          is_preferred: false,
+          is_standard_only: false,
+          stock,
+          price: 0.143,
+        }),
+      )
+    }
+
+    seed(now - 20 * 86400, 397786)
+    db.query(
+      "INSERT INTO _jlcsearch_live_stock (lcsc, observed_stock, checked_at, expired) VALUES (7512, 306293, ?, 0)",
+    ).run(now - 3600)
+    expect(await readRequestedStock(d1, 7512)).toMatchObject({
+      lcsc: 7512,
+      stock: 306293,
+      stock_checked_at: new Date((now - 3600) * 1000).toISOString(),
+    })
+
+    const twelveHoursAgo = now - 12 * 3600
+    seed(twelveHoursAgo, 397786)
+    db.query(
+      "UPDATE _jlcsearch_live_stock SET observed_stock=397786, checked_at=?, expired=0 WHERE lcsc=7512",
+    ).run(twelveHoursAgo)
+    expect(await readRequestedStock(d1, 7512)).toMatchObject({
+      stock: 397786,
+      stock_checked_at: new Date(twelveHoursAgo * 1000).toISOString(),
+    })
+
+    db.query("UPDATE _jlcsearch_live_stock SET expired=1 WHERE lcsc=7512").run()
+    expect(await readRequestedStock(d1, 7512)).toMatchObject({ stock: null })
+
+    seed(now - 1800, 397786)
+    db.query(
+      "UPDATE _jlcsearch_live_stock SET observed_stock=NULL, checked_at=?, expired=0 WHERE lcsc=7512",
+    ).run(now - 600)
+    expect(await readRequestedStock(d1, 7512)).toMatchObject({
+      stock: null,
+      stock_checked_at: new Date((now - 600) * 1000).toISOString(),
+    })
+
+    db.query(
+      "UPDATE _jlcsearch_live_stock SET observed_stock=500, checked_at=?, expired=0 WHERE lcsc=7512",
+    ).run(now - 24 * 3600)
+    seed(now - 8 * 3600, 0)
+    expect(await readRequestedStock(d1, 7512)).toMatchObject({
+      stock: null,
+      stock_checked_at: new Date((now - 8 * 3600) * 1000).toISOString(),
+    })
+  } finally {
+    db.close()
+  }
+})
+
+test("refresh queue skips <6h fresh rows, prioritizes stale verified parts over probe churn, and demotes failures", async () => {
+  const { db, execute, targets } = await fixture()
+  try {
+    const now = Math.floor(Date.now() / 1000)
+    const makeJson = (lcsc: number, stock: number) =>
+      JSON.stringify({
+        lcsc,
+        mfr: `MFR-${lcsc}`,
+        package: "0402",
+        description: "",
+        is_basic: true,
+        is_preferred: false,
+        is_standard_only: false,
+        stock,
+        price: 0.01,
+      })
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json) VALUES (1525, ?, ?, ?, ?)",
+    ).run(now - 7200, now - 7200, now - 7200, makeJson(1525, 1000))
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json) VALUES (7512, ?, ?, ?, ?)",
+    ).run(now - 300, now - 20 * 86400, now - 20 * 86400, makeJson(7512, 300000))
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json, last_error) VALUES (25744, ?, ?, ?, ?, 'timeout')",
+    ).run(now - 100, now - 7200, now - 20 * 86400, makeJson(25744, 500000))
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at) VALUES (999001, ?, 0)",
+    ).run(now - 60)
+
+    const seenOrder: number[] = []
+    const report = await refreshRequestedStock({
+      execute,
+      targets,
+      batchSize: 2,
+      now: () => now,
+      pause: async () => {},
+      fetcher: (async (_url: any, init: any) => {
+        const keyword: string = JSON.parse(init.body).keyword
+        const id = Number(keyword.slice(1))
+        seenOrder.push(id)
+        return reply(12345, keyword)
+      }) as any,
+    })
+
+    expect(seenOrder).toEqual([7512, 999001, 25744])
+    expect(report.map((r) => r.lcsc)).toEqual([7512, 999001, 25744])
+  } finally {
+    db.close()
+  }
+})
+
+test("d1-migrations smoke check validates exact-LCSC responses for positive, zero, and unknown stock", async () => {
+  const workflowText = await Bun.file(
+    new URL("../.github/workflows/d1-migrations.yml", import.meta.url),
+  ).text()
+  const workflow = Bun.YAML.parse(workflowText) as {
+    jobs: { sync: { steps: { name?: string; run?: string }[] } }
+  }
+  const verifyStep = workflow.jobs.sync.steps.find(
+    (step) => step.name === "Refresh and verify the production API cache",
+  )
+  expect(verifyStep?.run).toContain(
+    'if [[ "${expected_stock}" == "unknown" ]]; then',
+  )
+  expect(verifyStep?.run).toContain(
+    "'[.components[] | select(.lcsc == $lcsc)] | length == 1 and .[0].stock == null'",
+  )
+  expect(verifyStep?.run).not.toContain("all(.components[]; .lcsc != $lcsc)")
+})

@@ -1,27 +1,42 @@
-import { remoteExecute, type Execute } from "./crawl-live-stock"
 import {
-  STOCK_SYNC_TARGETS_QUERY,
-  stockSyncTargetsFromSchema,
-  type StockSyncTarget,
-} from "./generate-stock-sync-sql"
-import {
-  sqlString,
-  effectiveStockSql,
-  liveObservationUpsertSql,
-  type LiveStockRow,
-} from "./live-stock-policy"
-import {
+  EXACT_STOCK_MAX_AGE,
   ExactPartNotFoundError,
   exactLcsc,
   fetchExactStock,
 } from "../cf-proxy/src/requested-stock"
+import { type Execute, remoteExecute } from "./crawl-live-stock"
+import {
+  STOCK_SYNC_TARGETS_QUERY,
+  type StockSyncTarget,
+  stockSyncTargetsFromSchema,
+} from "./generate-stock-sync-sql"
+import {
+  type LiveStockRow,
+  effectiveStockSql,
+  liveObservationUpsertSql,
+  sqlString,
+} from "./live-stock-policy"
 
 // Refresh demanded parts independently of the broad category crawl.
-// Old requests age out; failed requests move to the back of the retry queue.
+// Expired verified parts run ahead of unverified probes so one-off ID churn
+// cannot starve active BOM parts; failed refreshes drop behind new requests.
 export const REQUESTED_STOCK_QUERY = `SELECT lcsc FROM _jlcsearch_requested_parts
   WHERE requested_at >= unixepoch() - 30 * 86400
     AND attempted_at < unixepoch() - 3600
-  ORDER BY attempted_at, requested_at DESC LIMIT 300;`
+    AND (verified_at IS NULL OR verified_at < unixepoch() - ${EXACT_STOCK_MAX_AGE})
+  ORDER BY
+    CASE
+      WHEN component_json IS NOT NULL AND attempted_at <= verified_at THEN 0
+      WHEN attempted_at = 0 THEN 1
+      ELSE 2
+    END,
+    CASE
+      WHEN component_json IS NOT NULL AND attempted_at <= verified_at THEN -requested_at
+      WHEN attempted_at = 0 THEN -requested_at
+      ELSE attempted_at
+    END,
+    requested_at DESC
+  LIMIT 300;`
 
 // No shared staging table: a manual BOM backfill cannot clobber the broad
 // crawler's in-flight batch. Each UPDATE reads the newest live observation.
@@ -57,16 +72,20 @@ export function requestedStockUpdates(
 export async function refreshRequestedStock({
   execute,
   targets,
+  batchSize = 50,
   fetcher = fetch,
   now = () => Math.floor(Date.now() / 1000),
-  pause = () => Bun.sleep(500),
+  pause = () => Bun.sleep(250),
 }: {
   execute: Execute
   targets: StockSyncTarget[]
+  batchSize?: number
   fetcher?: typeof fetch
   now?: () => number
   pause?: () => Promise<unknown>
 }) {
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 200)
+    throw new Error("Invalid requested stock batch size")
   const requests: { lcsc: number }[] = await execute(REQUESTED_STOCK_QUERY)
   const report: {
     lcsc: number
@@ -78,9 +97,9 @@ export async function refreshRequestedStock({
   for (
     let offset = 0;
     offset < requests.length && Date.now() < deadline;
-    offset += 10
+    offset += batchSize
   ) {
-    const batch = requests.slice(offset, offset + 10)
+    const batch = requests.slice(offset, offset + batchSize)
     await execute(`UPDATE _jlcsearch_requested_parts SET attempted_at=${now()}
       WHERE lcsc IN (${batch.map((r) => r.lcsc).join(",")});`)
     const observations: {
