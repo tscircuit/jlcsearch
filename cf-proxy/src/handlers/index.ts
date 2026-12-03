@@ -1,4 +1,4 @@
-import { Kysely, sql, type RawBuilder } from "kysely"
+import { Kysely, type RawBuilder, sql } from "kysely"
 import type { DB } from "../db/types"
 
 export type QueryParams = Record<string, string>
@@ -399,6 +399,7 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
   mosfet: {
     filters: {
       package: { field: "package", type: "string" },
+      channel_type: { field: "channel_type", type: "string" },
       drain_source_voltage_min: {
         field: "drain_source_voltage",
         type: "number",
@@ -440,6 +441,8 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
         operator: "<=",
       },
       mounting_style: { field: "mounting_style", type: "string" },
+      is_basic: { field: "is_basic", type: "boolean" },
+      is_preferred: { field: "is_preferred", type: "boolean" },
     },
   },
   switch: {
@@ -531,6 +534,9 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
   bjt_transistor: {
     filters: {
       package: { field: "package", type: "string" },
+      transistor_type: { field: "transistor_type", type: "string" },
+      is_basic: { field: "is_basic", type: "boolean" },
+      is_preferred: { field: "is_preferred", type: "boolean" },
     },
   },
   boost_converter: {
@@ -802,18 +808,76 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
   },
 }
 
+const normalizeTransistorTypeFilter = (rawInput: string): string => {
+  const trimmed = rawInput.trim()
+  if (trimmed === "" || trimmed.toLowerCase() === "all") {
+    return trimmed === "" ? "" : "All"
+  }
+  return trimmed.toLowerCase()
+}
+
+const normalizeMosfetChannelFilter = (rawInput: string): string => {
+  const trimmed = rawInput.trim()
+  if (trimmed === "" || trimmed.toLowerCase() === "all") {
+    return trimmed === "" ? "" : "All"
+  }
+  const lower = trimmed.toLowerCase()
+  if (
+    lower === "n" ||
+    lower === "n-channel" ||
+    lower === "n channel" ||
+    lower === "nchannel" ||
+    lower === "n-ch"
+  ) {
+    return "n"
+  }
+  if (
+    lower === "p" ||
+    lower === "p-channel" ||
+    lower === "p channel" ||
+    lower === "pchannel" ||
+    lower === "p-ch"
+  ) {
+    return "p"
+  }
+  return lower
+}
+
 export function normalizeTableQueryParams(
   tableName: string,
   params: QueryParams,
 ): QueryParams {
-  const aliases = TABLE_CONFIGS[tableName]?.paramAliases
-  if (!aliases) return params
-
   let normalizedParams = params
-  for (const [alias, canonicalParam] of Object.entries(aliases)) {
-    if (params[canonicalParam] === undefined && params[alias] !== undefined) {
+  const aliases = TABLE_CONFIGS[tableName]?.paramAliases
+  if (aliases) {
+    for (const [alias, canonicalParam] of Object.entries(aliases)) {
+      if (params[canonicalParam] === undefined && params[alias] !== undefined) {
+        if (normalizedParams === params) normalizedParams = { ...params }
+        normalizedParams[canonicalParam] = params[alias]
+      }
+    }
+  }
+
+  if (
+    tableName === "bjt_transistor" &&
+    normalizedParams.transistor_type !== undefined
+  ) {
+    const normalizedType = normalizeTransistorTypeFilter(
+      normalizedParams.transistor_type,
+    )
+    if (normalizedType !== normalizedParams.transistor_type) {
       if (normalizedParams === params) normalizedParams = { ...params }
-      normalizedParams[canonicalParam] = params[alias]
+      normalizedParams.transistor_type = normalizedType
+    }
+  }
+
+  if (tableName === "mosfet" && normalizedParams.channel_type !== undefined) {
+    const normalizedChannel = normalizeMosfetChannelFilter(
+      normalizedParams.channel_type,
+    )
+    if (normalizedChannel !== normalizedParams.channel_type) {
+      if (normalizedParams === params) normalizedParams = { ...params }
+      normalizedParams.channel_type = normalizedChannel
     }
   }
 
