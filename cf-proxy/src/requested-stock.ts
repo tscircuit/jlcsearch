@@ -125,6 +125,35 @@ export async function requestStock(db: StockDatabase, lcsc: number) {
     .run()
 }
 
+const isMissingLiveStockTable = (error: unknown): boolean =>
+  error instanceof Error &&
+  /no such table: _jlcsearch_(?:live_stock|stock_policy)/i.test(error.message)
+
+interface LiveStockObservation {
+  observed_stock: number | null
+  checked_at: number
+  expired: number
+  max_age_seconds: number
+}
+
+async function readLiveStockObservation(
+  db: StockDatabase,
+  lcsc: number,
+): Promise<LiveStockObservation | null> {
+  try {
+    return await db
+      .prepare(`SELECT o.observed_stock, o.checked_at, o.expired, p.max_age_seconds
+      FROM _jlcsearch_live_stock AS o
+      JOIN _jlcsearch_stock_policy AS p ON p.id = 1
+      WHERE o.lcsc = ?`)
+      .bind(lcsc)
+      .first<LiveStockObservation>()
+  } catch (error) {
+    if (isMissingLiveStockTable(error)) return null
+    throw error
+  }
+}
+
 export async function readRequestedStock(db: StockDatabase, lcsc: number) {
   const row = await db
     .prepare(`SELECT component_json, verified_at FROM _jlcsearch_requested_parts
@@ -133,12 +162,33 @@ export async function readRequestedStock(db: StockDatabase, lcsc: number) {
     .first<{ component_json: string; verified_at: number }>()
   if (!row) return null
   const component: VerifiedComponent = JSON.parse(row.component_json)
+  const now = Math.floor(Date.now() / 1000)
+  const verifiedFresh = row.verified_at >= now - EXACT_STOCK_MAX_AGE
+  const live = await readLiveStockObservation(db, lcsc)
+  const liveFresh =
+    live !== null &&
+    live.expired === 0 &&
+    live.checked_at >= now - live.max_age_seconds
+
+  // Never fall back to a live observation older than verified_at, or a stale
+  // category crawl could overwrite a newer out-of-stock exact check.
+  if (live !== null && live.checked_at >= row.verified_at) {
+    if (live.checked_at === row.verified_at && verifiedFresh) {
+      return {
+        ...component,
+        stock_checked_at: new Date(row.verified_at * 1000).toISOString(),
+      }
+    }
+    return {
+      ...component,
+      stock: liveFresh ? live.observed_stock : null,
+      stock_checked_at: new Date(live.checked_at * 1000).toISOString(),
+    }
+  }
+
   return {
     ...component,
-    stock:
-      row.verified_at >= Math.floor(Date.now() / 1000) - EXACT_STOCK_MAX_AGE
-        ? component.stock
-        : null,
+    stock: verifiedFresh ? component.stock : null,
     stock_checked_at: new Date(row.verified_at * 1000).toISOString(),
   }
 }
