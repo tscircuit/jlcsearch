@@ -1,11 +1,11 @@
 import {
+  type CompiledQuery,
+  type DatabaseConnection,
   DummyDriver,
   Kysely,
   SqliteAdapter,
   SqliteIntrospector,
   SqliteQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
 } from "kysely"
 import { describe, expect, it } from "vitest"
 import { getD1Handler } from "../src/d1-routes"
@@ -85,9 +85,9 @@ describe("Stepper Motor Driver route", () => {
         query.sql.startsWith('SELECT * FROM "stepper_motor_driver"'),
       )
       expect(partsQuery?.sql).toBe(
-        'SELECT * FROM "stepper_motor_driver" WHERE "package" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
+        "SELECT * FROM \"stepper_motor_driver\" WHERE REPLACE(REPLACE(LOWER(\"package\"), '-', ''), '_', '') = ? AND \"is_basic\" = ? AND \"is_preferred\" = ? ORDER BY stock DESC LIMIT 100",
       )
-      expect(partsQuery?.parameters).toEqual(["SSOP-24", 0, 1])
+      expect(partsQuery?.parameters).toEqual(["ssop24", 0, 1])
 
       compiledQueries.length = 0
       await handler!(db, { package: "All" })
@@ -160,8 +160,10 @@ describe("Stepper Motor Driver route", () => {
       })
       expect(partsQueries).toHaveLength(2)
       for (const query of partsQueries) {
-        expect(query.sql).toContain('WHERE "package" = ?')
-        expect(query.parameters).toEqual(["SSOP-24"])
+        expect(query.sql).toContain(
+          "WHERE REPLACE(REPLACE(LOWER(\"package\"), '-', ''), '_', '') = ?",
+        )
+        expect(query.parameters).toEqual(["ssop24"])
       }
     } finally {
       await self.flushWaitUntil()

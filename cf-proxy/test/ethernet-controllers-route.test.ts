@@ -78,9 +78,9 @@ describe("Ethernet Controllers route", () => {
       expect(partsQueries).toHaveLength(2)
       for (const query of partsQueries) {
         expect(query.sql).toContain(
-          'WHERE "package" = ? AND "is_basic" = ? AND "is_preferred" = ?',
+          "WHERE REPLACE(REPLACE(LOWER(\"package\"), '-', ''), '_', '') = ? AND \"is_basic\" = ? AND \"is_preferred\" = ?",
         )
-        expect(query.parameters).toEqual(["LQFP-48", 0, 1])
+        expect(query.parameters).toEqual(["lqfp48", 0, 1])
       }
     } finally {
       await self.flushWaitUntil()
