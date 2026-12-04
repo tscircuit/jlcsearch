@@ -1,4 +1,4 @@
-import { Kysely, sql, type RawBuilder } from "kysely"
+import { Kysely, type RawBuilder, sql } from "kysely"
 import type { DB } from "../db/types"
 
 export type QueryParams = Record<string, string>
@@ -74,6 +74,13 @@ const normalizeJsonRow = (
   )
 
 /**
+ * Normalizes a component package filter string so footprinter-style values
+ * (e.g. `sot23`, `sot-23`, `SOT23`) match JLC database spellings (`SOT-23`).
+ */
+export const normalizePackageFilterValue = (value: string): string =>
+  value.trim().toLowerCase().replace(/[-_]/g, "")
+
+/**
  * Generic query handler that builds a query based on table name and params.
  * Uses parameterized queries to prevent SQL injection.
  */
@@ -115,7 +122,13 @@ export async function queryTable(
 
     if (type === "string") {
       if (operator === "=") {
-        conditions.push(sql`${column} = ${value}`)
+        if (paramName === "package" && field === "package") {
+          conditions.push(
+            sql`REPLACE(REPLACE(LOWER(${column}), '-', ''), '_', '') = ${normalizePackageFilterValue(value)}`,
+          )
+        } else {
+          conditions.push(sql`${column} = ${value}`)
+        }
       } else if (operator === ">=") {
         conditions.push(sql`${column} >= ${value}`)
       } else if (operator === "<=") {
