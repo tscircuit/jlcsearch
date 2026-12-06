@@ -522,12 +522,25 @@ jobs:
                 --output "${leds_response_file}"
             fi
             led_count="$(jq '.leds | length' "${leds_response_file}")"
-            if [[ "${led_count}" == "0" || "${led_count}" == "null" ]]; then
-              echo "::error::Production LEDs API still returned no LEDs."
+            if [[ "${led_count}" == "0" || "${led_count}" == "null" ]] || (( led_count <= 70 )); then
+              echo "::error::Production LEDs API still returned stale or empty LEDs (count=${led_count})."
               cat "${leds_response_file}"
               exit 1
             fi
-            echo "Production LEDs API returned ${led_count} LEDs."
+            leds_discrete_response_file="/tmp/d1-sync-leds-discrete-response.json"
+            curl --fail --silent --show-error \
+              --retry 3 \
+              --retry-all-errors \
+              --retry-delay 10 \
+              "https://jlcsearch.tscircuit.com/leds/list.json?package=0603&color=white&cachebust=1" \
+              --output "${leds_discrete_response_file}"
+            discrete_led_count="$(jq '.leds | length' "${leds_discrete_response_file}")"
+            if [[ "${discrete_led_count}" == "0" || "${discrete_led_count}" == "null" ]]; then
+              echo "::error::Production LEDs API returned no 0603 white LEDs."
+              cat "${leds_discrete_response_file}"
+              exit 1
+            fi
+            echo "Production LEDs API returned ${led_count} LEDs (${discrete_led_count} 0603 white LEDs)."
           fi
 
           if [[ "${SYNC_SCOPE}" != "derived" ]]; then

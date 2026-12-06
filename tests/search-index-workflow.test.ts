@@ -144,5 +144,9 @@ test("default derived sync includes led and refreshes /leds/list.json", () => {
   expect(cacheRefreshStep?.run).toContain(
     "https://jlcsearch.tscircuit.com/leds/list.json",
   )
+  expect(cacheRefreshStep?.run).toContain(
+    "https://jlcsearch.tscircuit.com/leds/list.json?package=0603&color=white",
+  )
   expect(cacheRefreshStep?.run).toContain(".leds | length")
+  expect(cacheRefreshStep?.run).toMatch(/led_count <= 70|-le 70/)
 })
