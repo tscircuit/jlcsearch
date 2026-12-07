@@ -23,26 +23,11 @@ summary with counts checked within 24 hours, 48 hours, and the freshness limit.
 Use these measurements to adjust the workflow's `max_pages` and
 `pages_per_category` inputs rather than inferring coverage from job success.
 
-## Nightly stock and price refresh
-
-At 05:00 UTC, **Build and Sync D1** runs in `stock_and_price` mode. It updates
-stock and availability in place across the stock tables, and updates price tiers
-in `component_catalog` and `search_index` from the upstream jlcparts archive.
-Blank source prices keep the previous tiers. Catalog metadata and the search
-index structure do not need a rebuild. The mode is also available through
-manual dispatch.
-
-The nightly run and the hourly exact-part refresh both process recently queried
-part numbers against JLCPCB's website. Exact `/components/list.json` queries
-prefer the website's quantity tiers for 24 hours after verification and include
-`price_source` and `price_checked_at` for those prices. Other results use
-snapshot tiers, which can differ from JLCPCB's website prices.
-
 ## Stock precedence and expiration
 
 `_jlcsearch_live_stock` records the quantity and its actual verification time.
 Its contents survive full catalog replacements. Every production metadata
-import or stock update batch applies these observations before publishing
+import batch and stock-only batch applies these observations before publishing
 its quantities. An older observation cannot replace a newer one. Explicit
 zero is out of stock; missing or expired stock is NULL (unknown).
 
