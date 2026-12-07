@@ -101,8 +101,7 @@ export async function refreshRequestedStock({
         // Separate metadata survives nightly catalog replacement and works
         // even for parts absent from the upstream catalog.
         updates.push(`UPDATE _jlcsearch_requested_parts SET verified_at=${checkedAt},
-          component_json=${sqlString(JSON.stringify(component))}, last_error=NULL
-          WHERE lcsc=${lcsc} AND (verified_at IS NULL OR verified_at <= ${checkedAt});`)
+          component_json=${sqlString(JSON.stringify(component))}, last_error=NULL WHERE lcsc=${lcsc};`)
         report.push({ lcsc, stock: component.stock })
       } catch (error) {
         const message = String(error).slice(0, 500)

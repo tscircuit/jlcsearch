@@ -160,7 +160,11 @@ export async function requestStock(db: StockDatabase, lcsc: number) {
     .run()
 }
 
-export async function readRequestedStock(db: StockDatabase, lcsc: number) {
+export async function readRequestedStock(
+  db: StockDatabase,
+  lcsc: number,
+  { includePriceTiers = false } = {},
+) {
   const row = await db
     .prepare(`SELECT component_json, verified_at FROM _jlcsearch_requested_parts
     WHERE lcsc=? AND component_json IS NOT NULL`)
@@ -176,7 +180,7 @@ export async function readRequestedStock(db: StockDatabase, lcsc: number) {
     ...component,
     stock: age <= EXACT_STOCK_MAX_AGE ? component.stock : null,
     stock_checked_at: checkedAt,
-    ...(price_tiers && age <= EXACT_PRICE_MAX_AGE
+    ...(includePriceTiers && price_tiers && age <= EXACT_PRICE_MAX_AGE
       ? { price_tiers, price_checked_at: checkedAt }
       : {}),
   }

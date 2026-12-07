@@ -111,7 +111,7 @@ describe("stock sync SQL generation", () => {
       stock: 10,
       price,
     }))
-    const inserts = createStockSyncBatchSql(rows, undefined, false, true)
+    const inserts = createStockSyncBatchSql(rows)
       .split("\n")
       .filter((line) => line.startsWith("INSERT"))
     expect(inserts.length).toBeGreaterThan(1)

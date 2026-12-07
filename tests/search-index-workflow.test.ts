@@ -59,7 +59,7 @@ test.each([
 test("index repair is an explicit choice and shares the production sync lock", () => {
   const scope = workflow.on.workflow_dispatch.inputs.sync_scope
   expect(scope.options).toContain("search_index_only")
-  expect(scope.default).toBe("stock_and_price")
+  expect(scope.default).toBe("stock_only")
   expect(workflow.concurrency).toEqual({
     group: "production-d1-sync",
     "cancel-in-progress": false,

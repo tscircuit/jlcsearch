@@ -167,27 +167,39 @@ function stockBatchInsertStatements(rows: StockRow[], includePrices: boolean) {
   const columns = includePrices ? "lcsc, stock, price, price1" : "lcsc, stock"
   const prefix = `INSERT INTO ${STOCK_BATCH_TABLE}(${columns}) VALUES `
   const statements: string[] = []
-  let statement = prefix
-  let statementBytes = prefix.length
+  let values: string[] = []
+  let statementBytes = prefix.length + 1
   for (const { lcsc, stock, price } of rows) {
-    const firstPrice = includePrices && price ? extractMinQPrice(price) : null
-    const priceValues =
-      firstPrice !== null && Number.isFinite(firstPrice) && firstPrice >= 0
-        ? `${sqlString(price)},${firstPrice}`
-        : "NULL,NULL"
-    const row = `(${integerLiteral(lcsc, "lcsc")},${integerLiteral(stock, "stock")}${includePrices ? `,${priceValues}` : ""})`
-    // D1 limits each SQL statement to 100 KB. Tier strings make row size variable.
-    const rowBytes = Buffer.byteLength(row)
-    if (statement !== prefix && statementBytes + rowBytes + 2 > 90_000) {
-      statements.push(`${statement};`)
-      statement = prefix
-      statementBytes = prefix.length
+    const fields = [
+      integerLiteral(lcsc, "lcsc"),
+      integerLiteral(stock, "stock"),
+    ]
+    if (includePrices) {
+      const firstPrice = price ? extractMinQPrice(price) : null
+      if (
+        firstPrice !== null &&
+        Number.isFinite(firstPrice) &&
+        firstPrice >= 0
+      ) {
+        fields.push(sqlString(price), String(firstPrice))
+      } else {
+        fields.push("NULL", "NULL")
+      }
     }
-    const separator = statement === prefix ? "" : ","
-    statement += separator + row
-    statementBytes += separator.length + rowBytes
+    const value = `(${fields.join(",")})`
+    const valueBytes = Buffer.byteLength(value)
+    if (prefix.length + valueBytes + 1 > 90_000)
+      throw new Error("Stock sync row exceeds D1 statement size limit")
+    // Keep the same margin below D1's statement limit as live stock writes.
+    if (values.length && statementBytes + valueBytes + 1 > 90_000) {
+      statements.push(`${prefix}${values.join(",")};`)
+      values = []
+      statementBytes = prefix.length + 1
+    }
+    statementBytes += valueBytes + Number(values.length > 0)
+    values.push(value)
   }
-  statements.push(`${statement};`)
+  statements.push(`${prefix}${values.join(",")};`)
   return statements
 }
 
@@ -195,12 +207,12 @@ export const createStockSyncBatchSql = (
   rows: StockRow[],
   targets: StockSyncTarget[] = DEFAULT_STOCK_TARGETS,
   livePolicy = false,
-  includePrices = false,
 ): string => {
   if (rows.length === 0) {
     throw new Error("Cannot create an empty stock sync batch")
   }
   validateTargets(targets)
+  const includePrices = rows.some((row) => row.price != null)
 
   const seen = new Set<number>()
   for (const row of rows) {
@@ -215,9 +227,8 @@ export const createStockSyncBatchSql = (
     seen.add(row.lcsc)
   }
   // Share the values across all category updates to stay below D1 query and
-  // shell argument limits. D1 does not support temporary tables. Each command
-  // recreates/clears this staging table so retrying a partially applied batch
-  // is safe; production sync workflows are serialized.
+  // shell argument limits. D1 does not support temporary tables. Recreate the
+  // staging schema on retries because stock-only batches omit price columns.
   return [
     `DROP TABLE IF EXISTS ${STOCK_BATCH_TABLE};`,
     `CREATE TABLE ${STOCK_BATCH_TABLE} (lcsc INTEGER PRIMARY KEY, stock INTEGER${includePrices ? ", price TEXT, price1 REAL" : ""});`,
@@ -318,7 +329,7 @@ export const writeStockSyncBatches = async ({
       const filename = `batch-${String(batchCount).padStart(6, "0")}.sql`
       await Bun.write(
         path.join(resolvedOutputDirectory, filename),
-        createStockSyncBatchSql(batch, targets, livePolicy, includePrices),
+        createStockSyncBatchSql(batch, targets, livePolicy),
       )
       batch = []
     }
@@ -328,7 +339,7 @@ export const writeStockSyncBatches = async ({
       const filename = `batch-${String(batchCount).padStart(6, "0")}.sql`
       await Bun.write(
         path.join(resolvedOutputDirectory, filename),
-        createStockSyncBatchSql(batch, targets, livePolicy, includePrices),
+        createStockSyncBatchSql(batch, targets, livePolicy),
       )
     }
 

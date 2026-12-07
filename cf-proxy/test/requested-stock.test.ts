@@ -100,6 +100,9 @@ describe("exact BOM availability", () => {
         price_checked_at: expect.any(String),
       })
       expect((await list("&package=BGA")).components[0].stock).toBe(547)
+      const searchResult = (await request("C5981428")).components[0]
+      expect(searchResult.price).toBe(0.3)
+      expect(searchResult.price_tiers).toBeUndefined()
       await env.DB.prepare(
         "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
       ).run()

@@ -803,7 +803,10 @@ async function handleD1ComponentsList(
     const rows = await queryComponentCatalog(db, params)
     const lcsc = exactLcsc(params.search)
     const verified =
-      lcsc === null ? null : await readRequestedStock(env.DB, lcsc)
+      lcsc === null
+        ? null
+        : await readRequestedStock(env.DB, lcsc, { includePriceTiers: true })
+    const priceTiers = verified?.price_tiers
     // Preserve catalog classification and prefer verified website price tiers.
     if (verified) {
       for (const row of rows) {
@@ -834,14 +837,11 @@ async function handleD1ComponentsList(
         package: row.package ?? "",
         description: row.description ?? "",
         stock: row.stock,
-        price:
-          (row.lcsc === verified?.lcsc ? verified?.price_tiers : undefined) ??
-          row.price ??
-          "",
-        ...(row.lcsc === verified?.lcsc && verified?.price_tiers
+        price: priceTiers ?? row.price ?? "",
+        ...(priceTiers
           ? {
               price_source: "jlcpcb_website",
-              price_checked_at: verified.price_checked_at,
+              price_checked_at: verified?.price_checked_at,
             }
           : {}),
         category: row.category ?? "",
