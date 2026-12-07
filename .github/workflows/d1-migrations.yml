@@ -414,16 +414,11 @@ jobs:
             expected_literal="${expected_stock}"
             if [[ "${expected_literal}" == "unknown" ]]; then expected_literal="NULL"; fi
             effective_expression="$(bun -e 'import { effectiveStockSql } from "../scripts/live-stock-policy.ts"; console.log(effectiveStockSql(process.argv[1], process.argv[2]))' "${SMOKE_TEST_LCSC}" "${expected_literal}")"
-            # Exact lookups give requested observations their own freshness window.
-            stock_max_age="$(bun -e 'import { EXACT_STOCK_MAX_AGE } from "./src/requested-stock.ts"; console.log(EXACT_STOCK_MAX_AGE)')"
             remote_result_file="${RUNNER_TEMP}/jlcsearch-remote-stock.json"
             bash scripts/retry-command.sh bunx wrangler d1 execute jlcsearch --remote --json \
               --command "SELECT s.stock, (${effective_expression}) AS expected_stock, s.price AS search_price,
-                c.price AS catalog_price, CASE
-                  WHEN r.component_json IS NULL THEN s.stock
-                  WHEN r.verified_at >= unixepoch() - ${stock_max_age} THEN json_extract(r.component_json, '$.stock')
-                  ELSE NULL END AS api_stock
-                FROM search_index AS s LEFT JOIN _jlcsearch_requested_parts AS r USING(lcsc)
+                c.price AS catalog_price
+                FROM search_index AS s
                 LEFT JOIN component_catalog AS c USING(lcsc)
                 WHERE s.lcsc=${SMOKE_TEST_LCSC};" \
               > "${remote_result_file}"
@@ -435,8 +430,7 @@ jobs:
               exit 1
             fi
             echo "Remote C${SMOKE_TEST_LCSC} stock matches live precedence: ${expected_stock}."
-            api_stock="$(jq -r '.[0].results[0].api_stock // "unknown"' "${remote_result_file}")"
-            echo "SMOKE_TEST_EFFECTIVE_STOCK=${api_stock}" >> "${GITHUB_ENV}"
+            echo "SMOKE_TEST_D1_STOCK=${remote_stock}" >> "${GITHUB_ENV}"
             if [[ "${SYNC_SCOPE}" == "stock_and_price" ]]; then
               expected_price="$(sqlite3 ../db.sqlite3 "SELECT price FROM component_stock WHERE lcsc=${SMOKE_TEST_LCSC};")"
               if [[ -z "${expected_price}" ]]; then
@@ -510,76 +504,77 @@ jobs:
             separator="&"
           fi
 
+          response_file="${RUNNER_TEMP}/d1-sync-response.json"
           curl --fail --silent --show-error \
             --retry 3 \
             --retry-all-errors \
             --retry-delay 10 \
             "${CACHE_BUST_URL}${separator}cachebust=1" \
-            --output /tmp/d1-sync-response.json
+            --output "${response_file}"
 
           if [[ "${CACHE_BUST_URL}" == *"/hdmi_ports/list.json"* ]]; then
-            hdmi_port_count="$(jq '.hdmi_ports | length' /tmp/d1-sync-response.json)"
+            hdmi_port_count="$(jq '.hdmi_ports | length' "${response_file}")"
             if [[ "${hdmi_port_count}" == "0" || "${hdmi_port_count}" == "null" ]]; then
               echo "::error::Production HDMI API still returned no ports."
-              cat /tmp/d1-sync-response.json
+              cat "${response_file}"
               exit 1
             fi
             echo "Production HDMI API returned ${hdmi_port_count} ports."
           fi
 
           if [[ "${CACHE_BUST_URL}" == *"/micro_usb_connectors/list.json"* ]]; then
-            micro_usb_connector_count="$(jq '.micro_usb_connectors | length' /tmp/d1-sync-response.json)"
+            micro_usb_connector_count="$(jq '.micro_usb_connectors | length' "${response_file}")"
             if [[ "${micro_usb_connector_count}" == "0" || "${micro_usb_connector_count}" == "null" ]]; then
               echo "::error::Production Micro USB API still returned no connectors."
-              cat /tmp/d1-sync-response.json
+              cat "${response_file}"
               exit 1
             fi
             echo "Production Micro USB API returned ${micro_usb_connector_count} connectors."
           fi
 
           if [[ "${CACHE_BUST_URL}" == *"/barrel_jacks/list.json"* ]]; then
-            barrel_jack_count="$(jq '.barrel_jacks | length' /tmp/d1-sync-response.json)"
+            barrel_jack_count="$(jq '.barrel_jacks | length' "${response_file}")"
             if [[ "${barrel_jack_count}" == "0" || "${barrel_jack_count}" == "null" ]]; then
               echo "::error::Production Barrel Jacks API still returned no connectors."
-              cat /tmp/d1-sync-response.json
+              cat "${response_file}"
               exit 1
             fi
             echo "Production Barrel Jacks API returned ${barrel_jack_count} connectors."
           fi
 
           if [[ "${SYNC_SCOPE}" != "derived" ]]; then
-            expected_stock="${SMOKE_TEST_EFFECTIVE_STOCK}"
-            if [[ -z "${expected_stock}" ]]; then
-              echo "::error::Prepared source is missing C${SMOKE_TEST_LCSC}."
-              exit 1
-            fi
-
             verify_component_response() {
-              local response_file="$1"
-              local expected="${expected_stock}"
-              if [[ "${expected}" == "unknown" ]]; then expected="null"; fi
-              jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" --argjson stock "${expected}" \
+              local response="$1"
+              # D1 already verified the uploaded quantity. Exact API lookups
+              # can use separately refreshed stock or return null when it expires.
+              if ! jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" --arg d1_stock "${SMOKE_TEST_D1_STOCK}" \
                 --arg price "${SMOKE_TEST_SNAPSHOT_PRICE:-}" '
                   (.components | type == "array") and
                   ([.components[] | select(.lcsc == $lcsc)] |
-                    if length == 0 then $price == "" and ($stock == null or $stock == 0)
-                    else length == 1 and .[0].stock == $stock and
-                      ($price == "" or .[0].price == $price or
-                        (.[0].price_source == "jlcpcb_website" and (.[0].price | length > 0)))
+                    if length == 0 then $price == "" and ($d1_stock == "unknown" or $d1_stock == "0")
+                    else length == 1 and (.[0] |
+                      has("stock") and
+                      (.stock | . == null or (type == "number" and . >= 0 and floor == .)) and
+                      ($price == "" or .price == $price or
+                        (.price_source == "jlcpcb_website" and (.price | type == "string" and length > 0))))
                     end)
-                ' "${response_file}"
+                ' "${response}" > /dev/null; then
+                echo "::error::Production API response in ${response##*/} failed the component or price check for C${SMOKE_TEST_LCSC}."
+                return 1
+              fi
             }
-            verify_component_response /tmp/d1-sync-response.json
+            verify_component_response "${response_file}"
             echo "Cache-busted production API verified C${SMOKE_TEST_LCSC}."
 
+            cached_response_file="${RUNNER_TEMP}/d1-sync-cached-response.json"
             curl --fail --silent --show-error \
               --retry 3 \
               --retry-all-errors \
               --retry-delay 10 \
               "${CACHE_BUST_URL}" \
-              --output /tmp/d1-sync-cached-response.json
+              --output "${cached_response_file}"
 
-            verify_component_response /tmp/d1-sync-cached-response.json
+            verify_component_response "${cached_response_file}"
             echo "Cached production API verified C${SMOKE_TEST_LCSC}."
           fi
 

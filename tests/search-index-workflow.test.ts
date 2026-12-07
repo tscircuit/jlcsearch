@@ -102,6 +102,94 @@ test("nightly sync prepares a stock and price snapshot without uploading catalog
   )
 })
 
+const catalogPrice = "1-:0.1579"
+const smokePart = { lcsc: 7512, stock: null, price: catalogPrice }
+
+test.each([
+  {
+    name: "unknown exact stock",
+    first: smokePart,
+    second: smokePart,
+    pass: true,
+  },
+  {
+    name: "exact stock changing between requests",
+    first: { ...smokePart, stock: 385756 },
+    second: { ...smokePart, stock: 0 },
+    pass: true,
+  },
+  {
+    name: "website price override",
+    first: { ...smokePart, price: "1-:0.163", price_source: "jlcpcb_website" },
+    second: smokePart,
+    pass: true,
+  },
+  { name: "missing part", first: { ...smokePart, lcsc: 7519 }, pass: false },
+  {
+    name: "missing stock field",
+    first: { lcsc: 7512, price: catalogPrice },
+    pass: false,
+  },
+  { name: "invalid stock", first: { ...smokePart, stock: -1 }, pass: false },
+  {
+    name: "price mismatch on the normal request",
+    first: smokePart,
+    second: { ...smokePart, price: "1-:0.1" },
+    pass: false,
+  },
+])(
+  "stock sync verifies the API contract with $name",
+  ({ first, second, pass }) => {
+    const script = workflow.jobs.sync.steps.find(
+      (step) => step.name === "Refresh and verify the production API cache",
+    )?.run
+    expect(script).toBeDefined()
+    const directory = mkdtempSync(join(tmpdir(), "jlcsearch-sync-smoke-"))
+    try {
+      const result = Bun.spawnSync(
+        [
+          "bash",
+          "-euo",
+          "pipefail",
+          "-c",
+          `curl() {
+          local body="$NORMAL_RESPONSE"
+          for arg in "$@"; do
+            if [[ "$arg" == *cachebust=1 ]]; then body="$REFRESHED_RESPONSE"; fi
+          done
+          while [[ "$1" != --output ]]; do shift; done
+          printf '%s' "$body" > "$2"
+        }
+        ${script}`,
+        ],
+        {
+          env: {
+            ...process.env,
+            CACHE_BUST_URL: "",
+            RUNNER_TEMP: directory,
+            SYNC_SCOPE: "stock_and_price",
+            SMOKE_TEST_LCSC: "7512",
+            SMOKE_TEST_D1_STOCK: "395771",
+            SMOKE_TEST_SNAPSHOT_PRICE: catalogPrice,
+            REFRESHED_RESPONSE: JSON.stringify({ components: [first] }),
+            NORMAL_RESPONSE: JSON.stringify({
+              components: [second ?? smokePart],
+            }),
+          },
+        },
+      )
+      expect(result.exitCode).toBe(pass ? 0 : 1)
+      expect(result.stdout.toString()).toContain(
+        pass
+          ? "Cached production API verified C7512"
+          : "::error::Production API response",
+      )
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  },
+)
+
 test("index repair uses only the standalone rebuild, with explicit target and bounded batches", () => {
   const job = workflow.jobs.search_index
   expect(job.defaults?.run["working-directory"]).toBe("cf-proxy")
