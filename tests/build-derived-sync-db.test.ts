@@ -436,7 +436,7 @@ describe("buildDerivedSyncDatabase", () => {
     output.close()
   })
 
-  test("materializes a stock snapshot with zeroes for absent parts", async () => {
+  test("prepares stock and prices without carrying old prices for removed parts", async () => {
     const { sourcePath, outputPath } = await createSourceDatabase()
     const source = new Database(sourcePath)
     source
@@ -457,7 +457,7 @@ describe("buildDerivedSyncDatabase", () => {
     await buildDerivedSyncDatabase({
       sourcePath,
       outputPath,
-      tableNames: ["hdmi_port"],
+      tableNames: [],
       includeStockSnapshot: true,
       logger: () => {},
     })
@@ -465,12 +465,19 @@ describe("buildDerivedSyncDatabase", () => {
     const output = new Database(outputPath, { readonly: true })
     expect(
       output
-        .query("SELECT lcsc, stock FROM component_stock ORDER BY lcsc")
+        .query("SELECT lcsc, stock, price FROM component_stock ORDER BY lcsc")
         .all(),
     ).toEqual([
-      { lcsc: 12345, stock: 250 },
-      { lcsc: 54321, stock: 0 },
+      { lcsc: 12345, stock: 250, price: "1-9:1.25,10-:0.75" },
+      { lcsc: 54321, stock: 0, price: null },
     ])
+    expect(
+      output
+        .query(
+          "SELECT name FROM sqlite_master WHERE name IN ('hdmi_port', 'component_catalog', 'search_index')",
+        )
+        .all(),
+    ).toEqual([])
     output.close()
   })
 })

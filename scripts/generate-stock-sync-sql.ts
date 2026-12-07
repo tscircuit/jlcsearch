@@ -2,14 +2,18 @@ import { Database } from "bun:sqlite"
 import { existsSync } from "node:fs"
 import { mkdir, readFile, rm } from "node:fs/promises"
 import path from "node:path"
+import { extractMinQPrice } from "../lib/util/extract-min-quantity-price"
 import {
   type LiveStockRow,
   type StockSyncTarget,
   effectiveStockSql,
   liveObservationUpsertSql,
+  sqlString,
 } from "./live-stock-policy"
 
-interface StockRow extends LiveStockRow {}
+interface StockRow extends LiveStockRow {
+  price?: string | null
+}
 
 interface CatalogStats {
   row_count: number
@@ -124,13 +128,31 @@ const integerLiteral = (value: number | null, label: string): string => {
   return String(value)
 }
 
-const createStockUpdateStatement = (target: StockSyncTarget) => {
+const createStockUpdateStatement = (
+  target: StockSyncTarget,
+  includePrices: boolean,
+) => {
   const inStock = "CASE WHEN stock_updates.stock > 0 THEN 1 ELSE 0 END"
   const assignments = ["stock = stock_updates.stock"]
   const changes = ["target.stock IS NOT stock_updates.stock"]
   if (target.has_in_stock) {
     assignments.push(`in_stock = ${inStock}`)
     changes.push(`target.in_stock IS NOT (${inStock})`)
+  }
+  if (
+    includePrices &&
+    (target.name === "component_catalog" || target.name === "search_index")
+  ) {
+    assignments.push("price = COALESCE(stock_updates.price, target.price)")
+    changes.push(
+      "stock_updates.price IS NOT NULL AND target.price IS NOT stock_updates.price",
+    )
+  }
+  if (includePrices && target.name === "search_index") {
+    assignments.push("price1 = COALESCE(stock_updates.price1, target.price1)")
+    changes.push(
+      "stock_updates.price1 IS NOT NULL AND target.price1 IS NOT stock_updates.price1",
+    )
   }
 
   return `UPDATE "${target.name}" AS target
@@ -141,10 +163,39 @@ WHERE target.lcsc IN (SELECT lcsc FROM ${STOCK_BATCH_TABLE})
   AND (${changes.join(" OR ")});`
 }
 
+function stockBatchInsertStatements(rows: StockRow[], includePrices: boolean) {
+  const columns = includePrices ? "lcsc, stock, price, price1" : "lcsc, stock"
+  const prefix = `INSERT INTO ${STOCK_BATCH_TABLE}(${columns}) VALUES `
+  const statements: string[] = []
+  let statement = prefix
+  let statementBytes = prefix.length
+  for (const { lcsc, stock, price } of rows) {
+    const firstPrice = includePrices && price ? extractMinQPrice(price) : null
+    const priceValues =
+      firstPrice !== null && Number.isFinite(firstPrice) && firstPrice >= 0
+        ? `${sqlString(price)},${firstPrice}`
+        : "NULL,NULL"
+    const row = `(${integerLiteral(lcsc, "lcsc")},${integerLiteral(stock, "stock")}${includePrices ? `,${priceValues}` : ""})`
+    // D1 limits each SQL statement to 100 KB. Tier strings make row size variable.
+    const rowBytes = Buffer.byteLength(row)
+    if (statement !== prefix && statementBytes + rowBytes + 2 > 90_000) {
+      statements.push(`${statement};`)
+      statement = prefix
+      statementBytes = prefix.length
+    }
+    const separator = statement === prefix ? "" : ","
+    statement += separator + row
+    statementBytes += separator.length + rowBytes
+  }
+  statements.push(`${statement};`)
+  return statements
+}
+
 export const createStockSyncBatchSql = (
   rows: StockRow[],
   targets: StockSyncTarget[] = DEFAULT_STOCK_TARGETS,
   livePolicy = false,
+  includePrices = false,
 ): string => {
   if (rows.length === 0) {
     throw new Error("Cannot create an empty stock sync batch")
@@ -163,28 +214,23 @@ export const createStockSyncBatchSql = (
       throw new Error("Invalid or duplicate stock row")
     seen.add(row.lcsc)
   }
-  const values = rows
-    .map(
-      ({ lcsc, stock }) =>
-        `(${integerLiteral(lcsc, "lcsc")},${integerLiteral(stock, "stock")})`,
-    )
-    .join(",")
-
   // Share the values across all category updates to stay below D1 query and
   // shell argument limits. D1 does not support temporary tables. Each command
   // recreates/clears this staging table so retrying a partially applied batch
   // is safe; production sync workflows are serialized.
   return [
-    `CREATE TABLE IF NOT EXISTS ${STOCK_BATCH_TABLE} (lcsc INTEGER PRIMARY KEY, stock INTEGER);`,
-    `DELETE FROM ${STOCK_BATCH_TABLE};`,
-    `INSERT INTO ${STOCK_BATCH_TABLE}(lcsc, stock) VALUES ${values};`,
+    `DROP TABLE IF EXISTS ${STOCK_BATCH_TABLE};`,
+    `CREATE TABLE ${STOCK_BATCH_TABLE} (lcsc INTEGER PRIMARY KEY, stock INTEGER${includePrices ? ", price TEXT, price1 REAL" : ""});`,
+    ...stockBatchInsertStatements(rows, includePrices),
     ...(livePolicy
       ? [
           liveObservationUpsertSql(rows),
           `UPDATE ${STOCK_BATCH_TABLE} SET stock = ${effectiveStockSql(`${STOCK_BATCH_TABLE}.lcsc`, `${STOCK_BATCH_TABLE}.stock`)};`,
         ]
       : []),
-    ...targets.map(createStockUpdateStatement),
+    ...targets.map((target) =>
+      createStockUpdateStatement(target, includePrices),
+    ),
     `DROP TABLE ${STOCK_BATCH_TABLE};`,
   ].join("\n")
 }
@@ -195,12 +241,14 @@ export const writeStockSyncBatches = async ({
   batchSize = 1000,
   targets = DEFAULT_STOCK_TARGETS,
   livePolicy = false,
+  includePrices = false,
 }: {
   sourcePath: string
   outputDirectory: string
   batchSize?: number
   targets?: StockSyncTarget[]
   livePolicy?: boolean
+  includePrices?: boolean
 }) => {
   if (!Number.isSafeInteger(batchSize) || batchSize <= 0) {
     throw new Error("batchSize must be a positive integer")
@@ -247,9 +295,14 @@ export const writeStockSyncBatches = async ({
     const observationColumns = ["stock_checked_at", "category", "subcategory"]
       .map((column) => (columns.has(column) ? column : `NULL AS ${column}`))
       .join(", ")
+    if (includePrices && !columns.has("price")) {
+      throw new Error(
+        "component_stock.price is required for stock and price sync",
+      )
+    }
     const rows = database
       .query<StockRow, []>(
-        `SELECT lcsc, stock, ${observationColumns}
+        `SELECT lcsc, stock, ${observationColumns}${includePrices ? ", price" : ""}
          FROM component_stock
          ORDER BY rowid`,
       )
@@ -265,7 +318,7 @@ export const writeStockSyncBatches = async ({
       const filename = `batch-${String(batchCount).padStart(6, "0")}.sql`
       await Bun.write(
         path.join(resolvedOutputDirectory, filename),
-        createStockSyncBatchSql(batch, targets, livePolicy),
+        createStockSyncBatchSql(batch, targets, livePolicy, includePrices),
       )
       batch = []
     }
@@ -275,7 +328,7 @@ export const writeStockSyncBatches = async ({
       const filename = `batch-${String(batchCount).padStart(6, "0")}.sql`
       await Bun.write(
         path.join(resolvedOutputDirectory, filename),
-        createStockSyncBatchSql(batch, targets, livePolicy),
+        createStockSyncBatchSql(batch, targets, livePolicy, includePrices),
       )
     }
 
@@ -310,6 +363,7 @@ const main = async () => {
     batchSize,
     targets,
     livePolicy: true,
+    includePrices: process.env.STOCK_SYNC_INCLUDE_PRICES === "1",
   })
   console.log(
     `Generated ${result.batchCount} stock batches for ${result.rowCount} components across ${targets.length} tables.`,

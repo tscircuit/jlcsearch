@@ -45,6 +45,7 @@ const selectedJobs = (event: string, scope: string) =>
 test.each([
   ["workflow_dispatch", "search_index_only", ["search_index"]],
   ["workflow_dispatch", "stock_only", ["sync"]],
+  ["workflow_dispatch", "stock_and_price", ["sync"]],
   ["workflow_dispatch", "full_catalog", ["sync"]],
   ["workflow_dispatch", "derived", ["sync"]],
   ["workflow_dispatch", "migrations_only", ["migrations"]],
@@ -58,7 +59,7 @@ test.each([
 test("index repair is an explicit choice and shares the production sync lock", () => {
   const scope = workflow.on.workflow_dispatch.inputs.sync_scope
   expect(scope.options).toContain("search_index_only")
-  expect(scope.default).toBe("stock_only")
+  expect(scope.default).toBe("stock_and_price")
   expect(workflow.concurrency).toEqual({
     group: "production-d1-sync",
     "cancel-in-progress": false,
@@ -69,6 +70,35 @@ test("index repair is an explicit choice and shares the production sync lock", (
   )
   expect(selectedJobs("schedule", "search_index_only")).not.toContain(
     "search_index",
+  )
+})
+
+test("nightly sync prepares a stock and price snapshot without uploading catalog tables", () => {
+  const job = workflow.jobs.sync
+  const scope = job.env?.SYNC_SCOPE
+  expect(scope).toContain(
+    "github.event_name == 'schedule' && 'stock_and_price'",
+  )
+  const prepare = job.steps.find(
+    (step) => step.name === "Build prepared SQLite database",
+  )
+  expect(prepare?.run).toContain(
+    "INCLUDE_STOCK_SNAPSHOT=1 SKIP_DERIVED_TABLES=1",
+  )
+  const upload = job.steps.find(
+    (step) => step.name === "Upload selected data to D1",
+  )
+  expect(upload).toHaveProperty(
+    "if",
+    "env.SYNC_SCOPE == 'derived' || env.SYNC_SCOPE == 'full_catalog'",
+  )
+  const update = job.steps.find(
+    (step) =>
+      step.name ===
+      "Sync stock quantities and live observations to every D1 stock table",
+  )
+  expect(update?.env?.STOCK_SYNC_INCLUDE_PRICES).toBe(
+    "${{ env.SYNC_SCOPE == 'stock_and_price' && '1' || '0' }}",
   )
 })
 

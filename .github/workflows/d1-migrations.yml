@@ -22,13 +22,14 @@ on:
       sync_scope:
         description: Data set to synchronize
         required: true
-        default: stock_only
+        default: stock_and_price
         type: choice
         options:
           - audit_microcontrollers
           - migrations_only
           - derived
           - stock_only
+          - stock_and_price
           - full_catalog
           - search_index_only
       derived_tables:
@@ -47,7 +48,7 @@ on:
         default: ""
         type: string
       smoke_test_lcsc:
-        description: LCSC number used to verify catalog and stock syncs
+        description: LCSC number used to verify catalog, stock and price syncs
         required: true
         default: "7512"
         type: string
@@ -141,7 +142,7 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      SYNC_SCOPE: ${{ github.event_name == 'schedule' && 'stock_only' || inputs.sync_scope || 'derived' }}
+      SYNC_SCOPE: ${{ github.event_name == 'schedule' && 'stock_and_price' || inputs.sync_scope || 'derived' }}
       RECOVER_MISSING_PARTS: ${{ github.event_name != 'workflow_dispatch' || inputs.recover_missing_parts }}
       DERIVED_TABLES_LIST: ${{ inputs.derived_tables || 'microcontroller,optical_sensor,photo_diode,micro_usb_connector,barrel_jack,dram,ethernet_controller,psram,npu_chip,linux_capable_processor,stepper_motor_driver,buzzer' }}
       SMOKE_TEST_LCSC: ${{ inputs.smoke_test_lcsc || '7512' }}
@@ -165,7 +166,7 @@ jobs:
             echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret."
             exit 1
           fi
-          if [[ "${SYNC_SCOPE}" != "derived" && "${SYNC_SCOPE}" != "stock_only" && "${SYNC_SCOPE}" != "full_catalog" ]]; then
+          if [[ "${SYNC_SCOPE}" != "derived" && "${SYNC_SCOPE}" != "stock_only" && "${SYNC_SCOPE}" != "stock_and_price" && "${SYNC_SCOPE}" != "full_catalog" ]]; then
             echo "::error::Unknown sync scope: ${SYNC_SCOPE}"
             exit 1
           fi
@@ -221,6 +222,8 @@ jobs:
           fi
           if [[ "${SYNC_SCOPE}" == "full_catalog" ]]; then
             INCLUDE_COMPONENT_CATALOG=1 INCLUDE_STOCK_SNAPSHOT=1 bun run setup:derived-sync-db
+          elif [[ "${SYNC_SCOPE}" == "stock_and_price" ]]; then
+            INCLUDE_STOCK_SNAPSHOT=1 SKIP_DERIVED_TABLES=1 bun run setup:derived-sync-db
           elif [[ "${SYNC_SCOPE}" == "stock_only" ]]; then
             INCLUDE_STOCK_SNAPSHOT=1 bun run setup:derived-sync-db
           else
@@ -277,7 +280,7 @@ jobs:
               exit 1
             fi
             echo "component_catalog: ${catalog_count} prepared rows"
-          elif [[ "${SYNC_SCOPE}" == "stock_only" ]]; then
+          elif [[ "${SYNC_SCOPE}" == "stock_only" || "${SYNC_SCOPE}" == "stock_and_price" ]]; then
             stock_snapshot_exists="$(sqlite3 db.sqlite3 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='component_stock');")"
             if [[ "${stock_snapshot_exists}" != "1" ]]; then
               echo "::error::Prepared database does not contain component_stock."
@@ -294,6 +297,14 @@ jobs:
             if [[ "${smoke_test_count}" != "1" ]]; then
               echo "::error::Prepared stock snapshot does not contain C${SMOKE_TEST_LCSC}."
               exit 1
+            fi
+            if [[ "${SYNC_SCOPE}" == "stock_and_price" ]]; then
+              price_count="$(sqlite3 db.sqlite3 "SELECT COUNT(*) FROM component_stock WHERE price IS NOT NULL;")"
+              if [[ "${price_count}" == "0" ]]; then
+                echo "::error::Refusing to sync a snapshot without prices."
+                exit 1
+              fi
+              echo "component_stock: ${price_count} rows with prices"
             fi
             echo "component_stock: ${stock_snapshot_count} prepared rows"
           else
@@ -321,11 +332,12 @@ jobs:
           fi
 
       - name: Apply D1 migrations
+        if: env.SYNC_SCOPE != 'stock_and_price'
         working-directory: cf-proxy
         run: bash scripts/retry-command.sh bunx wrangler d1 migrations apply jlcsearch --remote
 
       - name: Upload selected data to D1
-        if: env.SYNC_SCOPE != 'stock_only'
+        if: env.SYNC_SCOPE == 'derived' || env.SYNC_SCOPE == 'full_catalog'
         env:
           SOURCE_DB_PATH: ${{ github.workspace }}/db.sqlite3
           REBUILD_DERIVED_TABLES: "0"
@@ -343,7 +355,7 @@ jobs:
         run: bash ./cf-proxy/scripts/sync-db.sh
 
       - name: Sync live Ethernet controllers during catalog and stock refreshes
-        if: env.SYNC_SCOPE != 'derived'
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
         env:
           SYNC_DERIVED_TABLES: "1"
           DERIVED_TABLES_LIST: ethernet_controller
@@ -353,7 +365,7 @@ jobs:
         run: bash ./cf-proxy/scripts/sync-db.sh
 
       - name: Sync live optical sensors during catalog and stock refreshes
-        if: env.SYNC_SCOPE != 'derived'
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
         env:
           SYNC_DERIVED_TABLES: "1"
           DERIVED_TABLES_LIST: optical_sensor
@@ -364,6 +376,7 @@ jobs:
 
       - name: Sync stock quantities and live observations to every D1 stock table
         env:
+          STOCK_SYNC_INCLUDE_PRICES: ${{ env.SYNC_SCOPE == 'stock_and_price' && '1' || '0' }}
           SOURCE_DB_PATH: ${{ github.workspace }}/db.sqlite3
           STOCK_BATCH_ROWS: "1000"
           RETRY_MAX_ATTEMPTS: "6"
@@ -391,7 +404,7 @@ jobs:
 
           if [[ "${SYNC_SCOPE}" != "derived" ]]; then
             source_stock_table="component_catalog"
-            if [[ "${SYNC_SCOPE}" == "stock_only" ]]; then
+            if [[ "${SYNC_SCOPE}" == "stock_only" || "${SYNC_SCOPE}" == "stock_and_price" ]]; then
               source_stock_table="component_stock"
             fi
             expected_stock="$(sqlite3 ../db.sqlite3 "SELECT CASE WHEN stock IS NULL THEN 'unknown' ELSE CAST(stock AS TEXT) END FROM ${source_stock_table} WHERE lcsc=${SMOKE_TEST_LCSC};")"
@@ -409,8 +422,36 @@ jobs:
               cat "${remote_result_file}"
               exit 1
             fi
-            echo "SMOKE_TEST_EFFECTIVE_STOCK=${expected_stock}" >> "${GITHUB_ENV}"
             echo "Remote C${SMOKE_TEST_LCSC} stock matches live precedence: ${expected_stock}."
+            # Exact lookups can overlay a requested observation with a
+            # shorter stock TTL than the catalog.
+            stock_max_age="$(bun -e 'import { EXACT_STOCK_MAX_AGE } from "./src/requested-stock.ts"; console.log(EXACT_STOCK_MAX_AGE)')"
+            bash scripts/retry-command.sh bunx wrangler d1 execute jlcsearch --remote --json \
+              --command "SELECT CASE
+                WHEN r.component_json IS NULL THEN s.stock
+                WHEN r.verified_at >= unixepoch() - ${stock_max_age} THEN json_extract(r.component_json, '$.stock')
+                ELSE NULL END AS stock
+                FROM search_index AS s LEFT JOIN _jlcsearch_requested_parts AS r USING(lcsc)
+                WHERE s.lcsc=${SMOKE_TEST_LCSC};" > "${remote_result_file}"
+            api_stock="$(jq -r '.[0].results[0].stock // "unknown"' "${remote_result_file}")"
+            echo "SMOKE_TEST_EFFECTIVE_STOCK=${api_stock}" >> "${GITHUB_ENV}"
+            if [[ "${SYNC_SCOPE}" == "stock_and_price" ]]; then
+              expected_price="$(sqlite3 ../db.sqlite3 "SELECT price FROM component_stock WHERE lcsc=${SMOKE_TEST_LCSC};")"
+              if [[ -z "${expected_price}" ]]; then
+                echo "::error::Prepared C${SMOKE_TEST_LCSC} has no price for verification."
+                exit 1
+              fi
+              for table in component_catalog search_index; do
+                bash scripts/retry-command.sh bunx wrangler d1 execute jlcsearch --remote --json \
+                  --command "SELECT price FROM ${table} WHERE lcsc=${SMOKE_TEST_LCSC};" > "${remote_result_file}"
+                if ! jq -e --arg price "${expected_price}" \
+                    '.[0].results | length == 1 and .[0].price == $price' "${remote_result_file}"; then
+                  echo "::error::Remote C${SMOKE_TEST_LCSC} price did not match the snapshot in ${table}."
+                  exit 1
+                fi
+              done
+              echo "SMOKE_TEST_SNAPSHOT_PRICE=${expected_price}" >> "${GITHUB_ENV}"
+            fi
           else
             IFS=',' read -ra tables <<< "${DERIVED_TABLES_LIST}"
             for raw_table in "${tables[@]}"; do
@@ -518,15 +559,23 @@ jobs:
             verify_component_response() {
               local response_file="$1"
               if [[ "${expected_stock}" == "unknown" || "${expected_stock}" == "0" ]]; then
-                jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" \
-                  '(.components | type == "array") and all(.components[]; .lcsc != $lcsc)' "${response_file}"
+                local expected="null"
+                if [[ "${expected_stock}" == "0" ]]; then expected="0"; fi
+                jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" --argjson stock "${expected}" \
+                  '(.components | type == "array") and ([.components[] | select(.lcsc == $lcsc)] | length <= 1 and all(.[]; .stock == $stock))' "${response_file}"
               else
                 jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" --argjson stock "${expected_stock}" \
                   '[.components[] | select(.lcsc == $lcsc)] | length == 1 and .[0].stock == $stock' "${response_file}"
               fi
             }
             verify_component_response /tmp/d1-sync-response.json
-            echo "Cache-busted production API matches C${SMOKE_TEST_LCSC} source stock: ${expected_stock}."
+            if [[ "${SYNC_SCOPE}" == "stock_and_price" ]]; then
+              jq -e --argjson lcsc "${SMOKE_TEST_LCSC}" --arg price "${SMOKE_TEST_SNAPSHOT_PRICE}" \
+                '[.components[] | select(.lcsc == $lcsc)] | length == 1 and
+                  (.[0].price == $price or (.[0].price_source == "jlcpcb_website" and (.[0].price | length > 0)))' \
+                /tmp/d1-sync-response.json
+            fi
+            echo "Cache-busted production API matches C${SMOKE_TEST_LCSC} stock: ${expected_stock}."
 
             curl --fail --silent --show-error \
               --retry 3 \
@@ -539,15 +588,19 @@ jobs:
             echo "Cached production API matches C${SMOKE_TEST_LCSC} source stock: ${expected_stock}."
           fi
 
+      - name: Refresh website stock and prices for requested BOM parts
+        if: env.SYNC_SCOPE == 'stock_and_price'
+        run: bun scripts/refresh-requested-stock.ts
+
       - name: Verify refreshed OLED API and HTML
         if: env.SYNC_SCOPE == 'derived' && contains(format(',{0},', env.DERIVED_TABLES_LIST), ',oled_display,')
         run: bun scripts/verify-oled-displays.ts
 
       - name: Verify refreshed Ethernet API and HTML
-        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',ethernet_controller,')
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only' || (env.SYNC_SCOPE == 'derived' && contains(format(',{0},', env.DERIVED_TABLES_LIST), ',ethernet_controller,'))
         run: bun scripts/verify-ethernet-controllers.ts
 
       - name: Verify refreshed optical sensor API and HTML
-        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,')
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only' || (env.SYNC_SCOPE == 'derived' && contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,'))
         run: bun scripts/verify-optical-sensors.ts
 

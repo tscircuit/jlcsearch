@@ -804,8 +804,7 @@ async function handleD1ComponentsList(
     const lcsc = exactLcsc(params.search)
     const verified =
       lcsc === null ? null : await readRequestedStock(env.DB, lcsc)
-    // Match /api/search freshness without falling back to an older catalog quantity.
-    // Preserve catalog classification and the list endpoint's price-tier format.
+    // Preserve catalog classification and prefer verified website price tiers.
     if (verified) {
       for (const row of rows) {
         row.stock = verified.stock
@@ -835,7 +834,16 @@ async function handleD1ComponentsList(
         package: row.package ?? "",
         description: row.description ?? "",
         stock: row.stock,
-        price: row.price ?? "",
+        price:
+          (row.lcsc === verified?.lcsc ? verified?.price_tiers : undefined) ??
+          row.price ??
+          "",
+        ...(row.lcsc === verified?.lcsc && verified?.price_tiers
+          ? {
+              price_source: "jlcpcb_website",
+              price_checked_at: verified.price_checked_at,
+            }
+          : {}),
         category: row.category ?? "",
         subcategory: row.subcategory ?? "",
         is_basic: Boolean(row.basic),

@@ -1,4 +1,5 @@
 export const EXACT_STOCK_MAX_AGE = 6 * 3600
+const EXACT_PRICE_MAX_AGE = 24 * 3600
 
 // JLCPCB's componentProductType: 0 for parts either PCBA service can place,
 // 2 for "Standard only" parts.
@@ -36,12 +37,44 @@ export interface VerifiedComponent {
   is_standard_only: boolean | null
   stock: number
   price: number | null
+  price_tiers?: string
+}
+
+function formatWebsitePriceTiers(prices: unknown): string | undefined {
+  if (!Array.isArray(prices) || prices.length === 0) return
+
+  const tiers = new Map<number, string>()
+  for (const tier of prices) {
+    const start = tier?.startNumber
+    const end = tier?.endNumber
+    const price = tier?.productPrice
+    if (
+      !Number.isSafeInteger(start) ||
+      start <= 0 ||
+      (end != null &&
+        end !== -1 &&
+        (!Number.isSafeInteger(end) || end < start)) ||
+      typeof price !== "number" ||
+      !Number.isFinite(price) ||
+      price < 0 ||
+      tiers.has(start)
+    )
+      return
+    tiers.set(
+      start,
+      `${start}-${end == null || end === -1 ? "" : end}:${price}`,
+    )
+  }
+  return [...tiers]
+    .sort(([a], [b]) => a - b)
+    .map(([, tier]) => tier)
+    .join(",")
 }
 
 // Never accept a fuzzy substitute or infer zero from an empty supplier result.
 export async function fetchExactStock(
   lcsc: number,
-  fetcher: typeof fetch = fetch,
+  fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<VerifiedComponent> {
   if (exactLcsc(String(lcsc)) === null) throw new Error("Invalid LCSC number")
   const response = await fetcher(
@@ -92,6 +125,7 @@ export async function fetchExactStock(
     !row.componentModelEn.trim()
   )
     throw new Error(`Invalid inventory for C${lcsc}`)
+  const priceTiers = formatWebsitePriceTiers(row.componentPrices)
   return {
     lcsc,
     mfr: row.componentModelEn,
@@ -107,6 +141,7 @@ export async function fetchExactStock(
         ? row.componentProductType === STANDARD_ONLY_PRODUCT_TYPE
         : null,
     stock: row.stockCount,
+    ...(priceTiers ? { price_tiers: priceTiers } : {}),
     price:
       typeof row.initialPrice === "number" &&
       Number.isFinite(row.initialPrice) &&
@@ -132,13 +167,17 @@ export async function readRequestedStock(db: StockDatabase, lcsc: number) {
     .bind(lcsc)
     .first<{ component_json: string; verified_at: number }>()
   if (!row) return null
-  const component: VerifiedComponent = JSON.parse(row.component_json)
+  const { price_tiers, ...component }: VerifiedComponent = JSON.parse(
+    row.component_json,
+  )
+  const age = Math.floor(Date.now() / 1000) - row.verified_at
+  const checkedAt = new Date(row.verified_at * 1000).toISOString()
   return {
     ...component,
-    stock:
-      row.verified_at >= Math.floor(Date.now() / 1000) - EXACT_STOCK_MAX_AGE
-        ? component.stock
-        : null,
-    stock_checked_at: new Date(row.verified_at * 1000).toISOString(),
+    stock: age <= EXACT_STOCK_MAX_AGE ? component.stock : null,
+    stock_checked_at: checkedAt,
+    ...(price_tiers && age <= EXACT_PRICE_MAX_AGE
+      ? { price_tiers, price_checked_at: checkedAt }
+      : {}),
   }
 }
