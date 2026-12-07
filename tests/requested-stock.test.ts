@@ -181,6 +181,40 @@ test("BOM demand restores stock in all tables, preserves true zero, and survives
   }
 })
 
+test.each([
+  ["fresh exact zero", 2, 1, 500, 0, 0, 2],
+  ["a newer live quantity", 8, 1, 500, 0, 500, 1],
+  ["a newer confirmed zero", 8, 1, 0, 0, 0, 1],
+  ["a newer unknown observation", 8, 1, null, 0, null, 1],
+  ["the same verification copied to both tables", 8, 8, 0, 0, null, 8],
+  ["an older observation", 8, 9, 500, 0, null, 8],
+  ["an expired observation", 96, 75, 500, 0, null, 96],
+  ["an observation marked expired", 8, 1, 500, 1, null, 8],
+] as const)(
+  "exact lookup handles %s",
+  async (_, exactAge, liveAge, liveStock, expired, stock, resultAge) => {
+    const { db, d1 } = await fixture()
+    try {
+      const now = Math.floor(Date.now() / 1000)
+      const hoursAgo = (hours: number) => now - hours * 3600
+      db.query(
+        `INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, verified_at, component_json)
+         VALUES (7512, ?, ?, '{"stock":0}')`,
+      ).run(now, hoursAgo(exactAge))
+      db.query(
+        `INSERT INTO _jlcsearch_live_stock (lcsc, observed_stock, checked_at, expired)
+         VALUES (7512, ?, ?, ?)`,
+      ).run(liveStock, hoursAgo(liveAge), expired)
+      expect(await readRequestedStock(d1, 7512)).toMatchObject({
+        stock,
+        stock_checked_at: new Date(hoursAgo(resultAge) * 1000).toISOString(),
+      })
+    } finally {
+      db.close()
+    }
+  },
+)
+
 test("expired observations stay unknown after a failed refresh; failed IDs cannot starve later requests", async () => {
   const { db, execute, targets, d1 } = await fixture()
   try {

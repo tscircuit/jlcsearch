@@ -414,16 +414,13 @@ jobs:
             expected_literal="${expected_stock}"
             if [[ "${expected_literal}" == "unknown" ]]; then expected_literal="NULL"; fi
             effective_expression="$(bun -e 'import { effectiveStockSql } from "../scripts/live-stock-policy.ts"; console.log(effectiveStockSql(process.argv[1], process.argv[2]))' "${SMOKE_TEST_LCSC}" "${expected_literal}")"
-            # Exact lookups give requested observations their own freshness window.
-            stock_max_age="$(bun -e 'import { EXACT_STOCK_MAX_AGE } from "./src/requested-stock.ts"; console.log(EXACT_STOCK_MAX_AGE)')"
+            requested_stock_query="$(bun -e 'import { requestedStockQuery } from "./src/requested-stock.ts"; console.log(requestedStockQuery(process.argv[1]))' "${SMOKE_TEST_LCSC}")"
             remote_result_file="${RUNNER_TEMP}/jlcsearch-remote-stock.json"
             bash scripts/retry-command.sh bunx wrangler d1 execute jlcsearch --remote --json \
-              --command "SELECT s.stock, (${effective_expression}) AS expected_stock, s.price AS search_price,
-                c.price AS catalog_price, CASE
-                  WHEN r.component_json IS NULL THEN s.stock
-                  WHEN r.verified_at >= unixepoch() - ${stock_max_age} THEN json_extract(r.component_json, '$.stock')
-                  ELSE NULL END AS api_stock
-                FROM search_index AS s LEFT JOIN _jlcsearch_requested_parts AS r USING(lcsc)
+              --command "WITH requested_stock AS (${requested_stock_query})
+                SELECT s.stock, (${effective_expression}) AS expected_stock, s.price AS search_price,
+                c.price AS catalog_price, CASE WHEN r.lcsc IS NULL THEN s.stock ELSE r.stock END AS api_stock
+                FROM search_index AS s LEFT JOIN requested_stock AS r USING(lcsc)
                 LEFT JOIN component_catalog AS c USING(lcsc)
                 WHERE s.lcsc=${SMOKE_TEST_LCSC};" \
               > "${remote_result_file}"

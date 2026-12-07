@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import worker from "../src/index"
+import { createLiveStockTables } from "./test-env"
 
 // Bun runs the SQLite query regressions; this suite needs workerd's D1 binding.
 // The Bun Test workflow also runs this file with the Cloudflare Vitest pool.
@@ -16,6 +17,7 @@ describe("search API contract against seeded D1", () => {
     "protects text search and preserves exact lookups with a %s FTS index",
     async (indexVersion) => {
       const { env } = await import("cloudflare:test")
+      await createLiveStockTables(env.DB)
       await env.DB.prepare(`CREATE TABLE search_index (
         lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT,
         stock INTEGER, price TEXT, price1 REAL, basic INTEGER, preferred INTEGER,
