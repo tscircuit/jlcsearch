@@ -1,4 +1,5 @@
 import { describe, expect, it as vitestIt } from "vitest"
+import { getPackageAliases } from "../src/handlers/package-aliases"
 import { BASE_URL, fetchJson } from "./cloudflare-http"
 
 type FieldAlias = string | string[]
@@ -53,7 +54,12 @@ const stringEquals = (field: string): FilterCase => ({
     rows.find((row) => typeof row[field] === "string" && row[field]),
   serialize: (value) => String(value),
   assert: (row, value) => {
-    expect(row[field]).toBe(value)
+    const aliases = field === "package" && getPackageAliases(String(value))
+    if (aliases) {
+      expect(aliases).toContain(row[field].toUpperCase())
+    } else {
+      expect(row[field]).toBe(value)
+    }
   },
 })
 
