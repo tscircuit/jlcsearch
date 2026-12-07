@@ -664,9 +664,20 @@ async function handleD1Search(
       !params.subcategory_name &&
       !params.is_basic &&
       !params.is_preferred
-    const rows = useVerified ? [] : await searchIndex(db, params)
+    const rows =
+      useVerified && verified.price !== null
+        ? []
+        : await searchIndex(db, params)
     const components = useVerified
-      ? [verified]
+      ? [
+          {
+            ...verified,
+            price:
+              verified.price ??
+              rows[0]?.price1 ??
+              (extractSmallQuantityPrice(rows[0]?.price ?? null) || null),
+          },
+        ]
       : rows.map((row) => ({
           lcsc: row.lcsc ?? 0,
           mfr: row.mfr ?? "",
@@ -675,9 +686,10 @@ async function handleD1Search(
           is_preferred: Boolean(row.preferred),
           description: row.description ?? "",
           stock: verified ? verified.stock : row.stock,
-          price: verified
-            ? verified.price
-            : (row.price1 ?? extractSmallQuantityPrice(row.price)),
+          price:
+            verified?.price ??
+            row.price1 ??
+            extractSmallQuantityPrice(row.price),
         }))
 
     const headers = new Headers({
@@ -803,9 +815,11 @@ async function handleD1ComponentsList(
     const rows = await queryComponentCatalog(db, params)
     const lcsc = exactLcsc(params.search)
     const verified =
-      lcsc === null ? null : await readRequestedStock(env.DB, lcsc)
-    // Match /api/search freshness without falling back to an older catalog quantity.
-    // Preserve catalog classification and the list endpoint's price-tier format.
+      lcsc === null
+        ? null
+        : await readRequestedStock(env.DB, lcsc, { includePriceTiers: true })
+    const priceTiers = verified?.price_tiers
+    // Preserve catalog classification and prefer verified website price tiers.
     if (verified) {
       for (const row of rows) {
         row.stock = verified.stock
@@ -835,7 +849,13 @@ async function handleD1ComponentsList(
         package: row.package ?? "",
         description: row.description ?? "",
         stock: row.stock,
-        price: row.price ?? "",
+        price: priceTiers ?? row.price ?? "",
+        ...(priceTiers
+          ? {
+              price_source: "jlcpcb_website",
+              price_checked_at: verified?.price_checked_at,
+            }
+          : {}),
         category: row.category ?? "",
         subcategory: row.subcategory ?? "",
         is_basic: Boolean(row.basic),

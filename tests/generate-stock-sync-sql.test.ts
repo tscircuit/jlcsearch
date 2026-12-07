@@ -37,6 +37,89 @@ afterEach(async () => {
 })
 
 describe("stock sync SQL generation", () => {
+  test("updates tiers and first-unit price in place while preserving prices absent from the snapshot", async () => {
+    const directory = await createTempDirectory()
+    const sourcePath = path.join(directory, "source.sqlite3")
+    const outputDirectory = path.join(directory, "batches")
+    const source = new Database(sourcePath)
+    source.exec(`
+      CREATE TABLE component_stock (lcsc INTEGER PRIMARY KEY, stock INTEGER, price TEXT);
+      INSERT INTO component_stock VALUES
+        (1, 8, '1-29:5.5338,30-:4.5132'), (2, 0, NULL), (3, 1, 'invalid'), (4, 12, '1-:0.5');
+    `)
+    source.close()
+    await writeStockSyncBatches({
+      sourcePath,
+      outputDirectory,
+      includePrices: true,
+    })
+
+    const target = new Database(":memory:")
+    target.exec(`
+      CREATE TABLE component_catalog (lcsc INTEGER PRIMARY KEY, stock INTEGER, price TEXT, description TEXT);
+      CREATE TABLE search_index (lcsc INTEGER PRIMARY KEY, stock INTEGER, price TEXT, price1 REAL, description TEXT);
+      INSERT INTO component_catalog VALUES (1, 8, '1-:0.8021', 'retain me'), (2, 20, '1-:0.40', ''), (3, 1, '1-:0.30', '');
+      INSERT INTO search_index SELECT lcsc, stock, price, 0.8021, description FROM component_catalog;
+      CREATE TABLE changed (lcsc INTEGER);
+      CREATE TRIGGER audit AFTER UPDATE ON search_index BEGIN INSERT INTO changed VALUES (new.lcsc); END;
+    `)
+    const batch = await Bun.file(
+      path.join(outputDirectory, "batch-000001.sql"),
+    ).text()
+    target.exec(batch)
+    target.exec(batch)
+
+    expect(
+      target
+        .query(
+          "SELECT lcsc, stock, price, description FROM component_catalog ORDER BY lcsc",
+        )
+        .all(),
+    ).toEqual([
+      {
+        lcsc: 1,
+        stock: 8,
+        price: "1-29:5.5338,30-:4.5132",
+        description: "retain me",
+      },
+      { lcsc: 2, stock: 0, price: "1-:0.40", description: "" },
+      { lcsc: 3, stock: 1, price: "1-:0.30", description: "" },
+    ])
+    expect(
+      target
+        .query("SELECT lcsc, price, price1 FROM search_index WHERE lcsc=1")
+        .get(),
+    ).toEqual({
+      lcsc: 1,
+      price: "1-29:5.5338,30-:4.5132",
+      price1: 5.5338,
+    })
+    expect(target.query("SELECT * FROM changed ORDER BY lcsc").all()).toEqual([
+      { lcsc: 1 },
+      { lcsc: 2 },
+    ])
+    target.close()
+  })
+
+  test("fits variable-length price rows within the D1 statement limit", () => {
+    const price = Array.from(
+      { length: 18 },
+      (_, index) => `${index + 1}-${index + 1}:0.012345`,
+    ).join(",")
+    const rows = Array.from({ length: 1000 }, (_, index) => ({
+      lcsc: index + 1,
+      stock: 10,
+      price,
+    }))
+    const inserts = createStockSyncBatchSql(rows)
+      .split("\n")
+      .filter((line) => line.startsWith("INSERT"))
+    expect(inserts.length).toBeGreaterThan(1)
+    expect(inserts.every((insert) => Buffer.byteLength(insert) < 100_000)).toBe(
+      true,
+    )
+  })
+
   test("updates only changed stock in existing catalog and search rows", async () => {
     const directory = await createTempDirectory()
     const sourcePath = path.join(directory, "source.sqlite3")

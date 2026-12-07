@@ -54,9 +54,12 @@ describe("exact BOM availability", () => {
         .run()
       expect((await request("C5981428")).components[0]).toMatchObject(component)
       await env.DB.prepare(
-        "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86400 WHERE lcsc=5981428",
+        "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
       ).run()
-      expect((await request("C5981428")).components[0].stock).toBeNull()
+      expect((await request("C5981428")).components[0]).toMatchObject({
+        stock: null,
+        price: null,
+      })
       const list = async (suffix = "") => {
         const response = await worker.fetch(
           new Request(
@@ -73,10 +76,11 @@ describe("exact BOM availability", () => {
       expect((await list()).components[0]).toMatchObject({
         lcsc: 5981428,
         stock: null,
+        price: "",
       })
       expect((await list("&package=wrong")).components).toEqual([])
       await env.DB.prepare(
-        "INSERT INTO search_index (lcsc,mfr,stock,package) VALUES (5981428,'new part',487,'BGA')",
+        "INSERT INTO search_index (lcsc,mfr,stock,package,price,price1) VALUES (5981428,'new part',487,'BGA','1-:0.8',0.8)",
       ).run()
       // An expired observation must not resurrect the catalog's older 487 units.
       expect((await list()).components[0].stock).toBeNull()
@@ -84,12 +88,40 @@ describe("exact BOM availability", () => {
         (await request("C5981428&package=BGA")).components[0].stock,
       ).toBeNull()
       await env.DB.prepare(
-        "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch() WHERE lcsc=5981428",
-      ).run()
+        "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch(), component_json=? WHERE lcsc=5981428",
+      )
+        .bind(
+          JSON.stringify({
+            ...component,
+            price_tiers: "1-29:5.5338,30-:4.5132",
+          }),
+        )
+        .run()
       expect((await list()).components[0]).toMatchObject({
         stock: 547,
+        price: "1-29:5.5338,30-:4.5132",
+        price_source: "jlcpcb_website",
+        price_checked_at: expect.any(String),
       })
       expect((await list("&package=BGA")).components[0].stock).toBe(547)
+      const searchResult = (await request("C5981428")).components[0]
+      expect(searchResult.price).toBe(0.3)
+      expect(searchResult.price_tiers).toBeUndefined()
+      await env.DB.prepare(
+        "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
+      ).run()
+      expect((await list()).components[0]).toMatchObject({
+        stock: null,
+        price: "1-:0.8",
+      })
+      expect((await list()).components[0].price_source).toBeUndefined()
+      expect((await request("C5981428")).components[0]).toMatchObject({
+        stock: null,
+        price: 0.8,
+      })
+      expect((await request("C5981428&package=BGA")).components[0].price).toBe(
+        0.8,
+      )
     },
   )
 })

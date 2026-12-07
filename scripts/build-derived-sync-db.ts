@@ -271,17 +271,20 @@ export const buildDerivedSyncDatabase = async ({
         subcategory TEXT,
         stock_source TEXT,
         record_fetched_at INTEGER,
-        stock_checked_at INTEGER
+        stock_checked_at INTEGER,
+        price TEXT
       );
 
-      INSERT INTO component_stock(lcsc, stock, subcategory, stock_source, record_fetched_at)
+      INSERT INTO component_stock(lcsc, stock, subcategory, stock_source, record_fetched_at, price)
       SELECT
         lcsc,
         CASE WHEN stock_source = 'recovery_metadata' THEN NULL
              WHEN present = 1 THEN coalesce(stock, 0) ELSE 0 END,
         subcategory,
         stock_source,
-        fetched_at
+        fetched_at,
+        CASE WHEN stock_source = 'upstream_snapshot' AND present = 1
+             THEN NULLIF(trim(price), '') END
       FROM corrected_jlc_components
       WHERE last_on_stock >= unixepoch('now', '-1 year');
     `)
@@ -320,7 +323,12 @@ const main = async () => {
     sourcePath,
     outputPath,
     recoveryPath: process.env.RECOVERY_DB_PATH?.trim() || undefined,
-    tableNames: configuredTables?.length ? configuredTables : undefined,
+    tableNames:
+      process.env.SKIP_DERIVED_TABLES === "1"
+        ? []
+        : configuredTables?.length
+          ? configuredTables
+          : undefined,
     includeComponentCatalog,
     includeStockSnapshot,
   })

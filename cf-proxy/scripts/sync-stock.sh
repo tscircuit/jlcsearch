@@ -6,6 +6,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 DB_NAME="${DB_NAME:-jlcsearch}"
 SOURCE_DB_PATH="${SOURCE_DB_PATH:-${REPO_ROOT}/db.sqlite3}"
 STOCK_BATCH_ROWS="${STOCK_BATCH_ROWS:-1000}"
+STOCK_SYNC_INCLUDE_PRICES="${STOCK_SYNC_INCLUDE_PRICES:-0}"
 STOCK_SYNC_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jlcsearch-stock-sync.XXXXXX")"
 
 if command -v bunx >/dev/null 2>&1; then
@@ -44,13 +45,19 @@ if ! run_wrangler d1 execute "${DB_NAME}" --remote --json \
   exit 1
 fi
 
-echo "Generating stock-only D1 update batches..."
+sync_fields="stock"
+if [[ "${STOCK_SYNC_INCLUDE_PRICES}" == "1" ]]; then
+  sync_fields="stock and price"
+fi
+
+echo "Generating ${sync_fields} D1 update batches..."
 (
   cd "${REPO_ROOT}"
   SOURCE_DB_PATH="${SOURCE_DB_PATH}" \
     STOCK_SYNC_OUTPUT_DIR="${STOCK_SYNC_TEMP_DIR}" \
     STOCK_SYNC_TARGETS_PATH="${STOCK_SYNC_TEMP_DIR}/targets.json" \
     STOCK_BATCH_ROWS="${STOCK_BATCH_ROWS}" \
+    STOCK_SYNC_INCLUDE_PRICES="${STOCK_SYNC_INCLUDE_PRICES}" \
     bun run scripts/generate-stock-sync-sql.ts
 )
 
@@ -65,8 +72,8 @@ batch_count="${#batch_files[@]}"
 batch_number=0
 for batch_file in "${batch_files[@]}"; do
   batch_number=$((batch_number + 1))
-  echo "Updating stock batch ${batch_number}/${batch_count}..."
+  echo "Updating ${sync_fields} batch ${batch_number}/${batch_count}..."
   run_wrangler d1 execute "${DB_NAME}" --remote --file "${batch_file}"
 done
 
-echo "Stock-only sync complete."
+echo "D1 ${sync_fields} sync complete."

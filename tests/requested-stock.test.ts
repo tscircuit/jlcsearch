@@ -107,6 +107,37 @@ test("the Standard-only mark is read from JLCPCB's componentProductType", async 
   expect(await readMark()).toBeNull()
 })
 
+test("records exact website price breaks and rejects invalid or duplicate tiers", async () => {
+  const prices = [
+    { startNumber: 30, endNumber: -1, productPrice: 4.5132 },
+    { startNumber: 1, endNumber: 29, productPrice: 5.5338 },
+  ]
+  const fetchPart = (componentPrices: unknown) =>
+    fetchExactStock(2060769, async () =>
+      Response.json({
+        code: 200,
+        data: {
+          componentPageInfo: {
+            list: [
+              {
+                componentCode: "C2060769",
+                componentModelEn: "INA240A1DR",
+                stockCount: 1200,
+                initialPrice: 5.5338,
+                componentPrices,
+              },
+            ],
+          },
+        },
+      }),
+    )
+  expect((await fetchPart(prices)).price_tiers).toBe("1-29:5.5338,30-:4.5132")
+  expect((await fetchPart([...prices, prices[0]])).price_tiers).toBeUndefined()
+  expect(
+    (await fetchPart([{ ...prices[0], productPrice: -1 }])).price_tiers,
+  ).toBeUndefined()
+})
+
 test("BOM demand restores stock in all tables, preserves true zero, and survives catalog replacement", async () => {
   const { db, execute, targets, d1 } = await fixture()
   try {
