@@ -102,6 +102,46 @@ test("nightly sync prepares a stock and price snapshot without uploading catalog
   )
 })
 
+test.each([
+  ["the current count", 395771, 0],
+  ["an incorrect count", 306293, 1],
+  ["unexpected unknown stock", null, 1],
+] as const)("stock smoke check handles %s", (_, stock, exitCode) => {
+  const steps = workflow.jobs.sync.steps
+  expect(
+    steps.find(
+      (step) => step.name === "Verify migration status and remote row counts",
+    )?.run,
+  ).toContain("requestedStockQuery(process.argv[1])")
+  const smokeStep = steps.find(
+    (step) => step.name === "Refresh and verify the production API cache",
+  )?.run
+  const verify = smokeStep?.match(
+    /^ *verify_component_response\(\) \{\n[\s\S]*?^ *\}/m,
+  )?.[0]
+  expect(verify).toBeDefined()
+  const result = Bun.spawnSync(
+    [
+      "bash",
+      "-euc",
+      `expected_stock=395771\n${verify}\nverify_component_response /dev/stdin`,
+    ],
+    {
+      env: {
+        ...process.env,
+        SMOKE_TEST_LCSC: "7512",
+        SMOKE_TEST_SNAPSHOT_PRICE: "1-:0.16",
+      },
+      stdin: Buffer.from(
+        JSON.stringify({
+          components: [{ lcsc: 7512, stock, price: "1-:0.16" }],
+        }),
+      ),
+    },
+  )
+  expect(result.exitCode).toBe(exitCode)
+})
+
 test("index repair uses only the standalone rebuild, with explicit target and bounded batches", () => {
   const job = workflow.jobs.search_index
   expect(job.defaults?.run["working-directory"]).toBe("cf-proxy")

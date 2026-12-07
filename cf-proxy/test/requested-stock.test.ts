@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import worker from "../src/index"
+import { createLiveStockTables } from "./test-env"
 
 const workerTest = "Bun" in globalThis ? it.skip : it
 
@@ -8,6 +9,7 @@ describe("exact BOM availability", () => {
     "enrolls misses, returns unknown/zero honestly, and ignores stale response caches",
     async () => {
       const { env } = await import("cloudflare:test")
+      await createLiveStockTables(env.DB)
       await env.DB.prepare(`CREATE TABLE IF NOT EXISTS _jlcsearch_requested_parts (
       lcsc INTEGER PRIMARY KEY, requested_at INTEGER NOT NULL, attempted_at INTEGER DEFAULT 0,
       verified_at INTEGER, component_json TEXT, last_error TEXT)`).run()
@@ -122,6 +124,22 @@ describe("exact BOM availability", () => {
       expect((await request("C5981428&package=BGA")).components[0].price).toBe(
         0.8,
       )
+
+      const liveCheckedAt = Math.floor(Date.now() / 1000) - 60
+      await env.DB.prepare(
+        "INSERT INTO _jlcsearch_live_stock (lcsc, observed_stock, checked_at) VALUES (?, ?, ?)",
+      )
+        .bind(5981428, 395771, liveCheckedAt)
+        .run()
+      expect((await list()).components[0]).toMatchObject({
+        stock: 395771,
+        price: "1-:0.8",
+      })
+      expect((await request("C5981428")).components[0]).toMatchObject({
+        stock: 395771,
+        stock_checked_at: new Date(liveCheckedAt * 1000).toISOString(),
+        price: 0.8,
+      })
     },
   )
 })

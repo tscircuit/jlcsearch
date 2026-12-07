@@ -160,30 +160,52 @@ export async function requestStock(db: StockDatabase, lcsc: number) {
     .run()
 }
 
+// Also used by the nightly smoke test so it expects the same stock as the API.
+export function requestedStockQuery(lcscSql: string) {
+  const freshExact = `r.verified_at >= unixepoch() - ${EXACT_STOCK_MAX_AGE}`
+  // An exact refresh writes the same timestamp to both tables. Require a later
+  // observation so that copy cannot extend the exact result's lifetime.
+  return `SELECT r.lcsc, r.component_json, r.verified_at,
+    CASE WHEN ${freshExact} THEN json_extract(r.component_json, '$.stock')
+         ELSE live.observed_stock END AS stock,
+    CASE WHEN ${freshExact} THEN r.verified_at
+         ELSE COALESCE(live.checked_at, r.verified_at) END AS stock_checked_at
+    FROM _jlcsearch_requested_parts AS r
+    LEFT JOIN _jlcsearch_stock_policy AS policy ON policy.id = 1
+    LEFT JOIN _jlcsearch_live_stock AS live ON live.lcsc = r.lcsc
+      AND live.expired = 0
+      AND live.checked_at >= unixepoch() - policy.max_age_seconds
+      AND live.checked_at > r.verified_at
+    WHERE r.lcsc = ${lcscSql} AND r.component_json IS NOT NULL`
+}
+
 export async function readRequestedStock(
   db: StockDatabase,
   lcsc: number,
   { includePriceTiers = false } = {},
 ) {
-  const row = await db
-    .prepare(`SELECT component_json, verified_at FROM _jlcsearch_requested_parts
-    WHERE lcsc=? AND component_json IS NOT NULL`)
-    .bind(lcsc)
-    .first<{ component_json: string; verified_at: number }>()
+  const row = await db.prepare(requestedStockQuery("?")).bind(lcsc).first<{
+    component_json: string
+    verified_at: number
+    stock: number | null
+    stock_checked_at: number
+  }>()
   if (!row) return null
   const { price_tiers, ...component }: VerifiedComponent = JSON.parse(
     row.component_json,
   )
   const age = Math.floor(Date.now() / 1000) - row.verified_at
-  const checkedAt = new Date(row.verified_at * 1000).toISOString()
   const priceIsFresh = age <= EXACT_PRICE_MAX_AGE
   return {
     ...component,
-    stock: age <= EXACT_STOCK_MAX_AGE ? component.stock : null,
-    stock_checked_at: checkedAt,
+    stock: row.stock,
+    stock_checked_at: new Date(row.stock_checked_at * 1000).toISOString(),
     price: priceIsFresh ? component.price : null,
     ...(includePriceTiers && price_tiers && priceIsFresh
-      ? { price_tiers, price_checked_at: checkedAt }
+      ? {
+          price_tiers,
+          price_checked_at: new Date(row.verified_at * 1000).toISOString(),
+        }
       : {}),
   }
 }

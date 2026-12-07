@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 import { generateCacheKey } from "../src/cache-key"
 import { getD1RefreshCoordinator } from "../src/d1-refresh"
-import { createSelf, createTestEnv } from "./test-env"
+import { createLiveStockTables, createSelf, createTestEnv } from "./test-env"
 
 // Exercise real FTS/LIKE results as well as cache hits in the Worker runtime.
 const workerTest = "Bun" in globalThis ? it.skip : it
@@ -29,6 +29,7 @@ const fixture = async () => {
   INSERT INTO search_index_fts(rowid,search_text) SELECT lcsc,search_text FROM search_index;`
   for (const sql of schema.split(";").filter((sql) => sql.trim()))
     await runtime.DB.prepare(sql).run()
+  await createLiveStockTables(runtime.DB)
   const queries: string[] = []
   const env = createTestEnv()
   env.USE_D1 = "true"
