@@ -664,9 +664,20 @@ async function handleD1Search(
       !params.subcategory_name &&
       !params.is_basic &&
       !params.is_preferred
-    const rows = useVerified ? [] : await searchIndex(db, params)
+    const rows =
+      useVerified && verified.price !== null
+        ? []
+        : await searchIndex(db, params)
     const components = useVerified
-      ? [verified]
+      ? [
+          {
+            ...verified,
+            price:
+              verified.price ??
+              rows[0]?.price1 ??
+              (extractSmallQuantityPrice(rows[0]?.price ?? null) || null),
+          },
+        ]
       : rows.map((row) => ({
           lcsc: row.lcsc ?? 0,
           mfr: row.mfr ?? "",
@@ -675,9 +686,10 @@ async function handleD1Search(
           is_preferred: Boolean(row.preferred),
           description: row.description ?? "",
           stock: verified ? verified.stock : row.stock,
-          price: verified
-            ? verified.price
-            : (row.price1 ?? extractSmallQuantityPrice(row.price)),
+          price:
+            verified?.price ??
+            row.price1 ??
+            extractSmallQuantityPrice(row.price),
         }))
 
     const headers = new Headers({

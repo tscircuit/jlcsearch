@@ -176,11 +176,13 @@ export async function readRequestedStock(
   )
   const age = Math.floor(Date.now() / 1000) - row.verified_at
   const checkedAt = new Date(row.verified_at * 1000).toISOString()
+  const priceIsFresh = age <= EXACT_PRICE_MAX_AGE
   return {
     ...component,
     stock: age <= EXACT_STOCK_MAX_AGE ? component.stock : null,
     stock_checked_at: checkedAt,
-    ...(includePriceTiers && price_tiers && age <= EXACT_PRICE_MAX_AGE
+    price: priceIsFresh ? component.price : null,
+    ...(includePriceTiers && price_tiers && priceIsFresh
       ? { price_tiers, price_checked_at: checkedAt }
       : {}),
   }
