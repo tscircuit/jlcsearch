@@ -2,13 +2,18 @@ import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { formatWebsitePriceTiers } from "../cf-proxy/src/requested-stock"
 import {
   STOCK_SYNC_TARGETS_QUERY,
   type StockSyncTarget,
   createStockSyncBatchSql,
   stockSyncTargetsFromSchema,
 } from "./generate-stock-sync-sql"
-import { type LiveStockRow, sqlString } from "./live-stock-policy"
+import {
+  type LiveStockRow,
+  livePriceUpdateSql,
+  sqlString,
+} from "./live-stock-policy"
 import {
   DEFAULT_STOCK_CLEANUP_MAX_PAGES,
   expireUnverifiedStock,
@@ -155,7 +160,14 @@ export async function fetchStockPage(
     }
     if (distinct.has(lcsc)) duplicateRows++
     // Keep the last validated quantity, as with duplicates across pages.
-    distinct.set(lcsc, { lcsc, stock: product.stockCount })
+    const priceTiers =
+      formatWebsitePriceTiers(product.componentPrices) ??
+      distinct.get(lcsc)?.price_tiers
+    distinct.set(lcsc, {
+      lcsc,
+      stock: product.stockCount,
+      ...(priceTiers && { price_tiers: priceTiers }),
+    })
   }
   if (info.list.length && !distinct.size)
     throw new Error(
@@ -215,6 +227,7 @@ export async function crawlCategory({
     // valid quantity once, then let the distinct-count check reject coverage.
     const distinct = [...new Map(batch.map((row) => [row.lcsc, row])).values()]
     await execute(`${createStockSyncBatchSql(distinct, targets, true)}
+      ${livePriceUpdateSql(batch)}
       INSERT INTO _jlcsearch_stock_categories
         (category, subcategory, next_page, cycle, expected_total, attempted_at, consistent, web_category, web_subcategory)
       VALUES (${sqlString(c.category)},${sqlString(c.subcategory)},${page},${sqlString(cycle)},${total},${now()},${consistent},${sqlString(c.web_category)},${sqlString(c.web_subcategory)})

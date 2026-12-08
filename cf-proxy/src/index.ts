@@ -17,7 +17,12 @@ import {
   InvalidSearchQueryError,
   validateSearchQuery,
 } from "./search"
-import { exactLcsc, readRequestedStock, requestStock } from "./requested-stock"
+import {
+  exactLcsc,
+  readCrawledPrice,
+  readRequestedStock,
+  requestStock,
+} from "./requested-stock"
 import { normalizeSearchCacheUrl } from "./search-cache"
 
 export interface Env {
@@ -814,11 +819,19 @@ async function handleD1ComponentsList(
     const db = getD1Client(env.DB, "/components/list")
     const rows = await queryComponentCatalog(db, params)
     const lcsc = exactLcsc(params.search)
-    const verified =
+    const [verified, crawledPrice] =
       lcsc === null
-        ? null
-        : await readRequestedStock(env.DB, lcsc, { includePriceTiers: true })
-    const priceTiers = verified?.price_tiers
+        ? [null, null]
+        : await Promise.all([
+            readRequestedStock(env.DB, lcsc, { includePriceTiers: true }),
+            readCrawledPrice(env.DB, lcsc),
+          ])
+    const websitePrice =
+      crawledPrice &&
+      (!verified?.price_checked_at ||
+        crawledPrice.price_checked_at > verified.price_checked_at)
+        ? crawledPrice
+        : verified
     // Preserve catalog classification and prefer verified website price tiers.
     if (verified) {
       for (const row of rows) {
@@ -849,11 +862,11 @@ async function handleD1ComponentsList(
         package: row.package ?? "",
         description: row.description ?? "",
         stock: row.stock,
-        price: priceTiers ?? row.price ?? "",
-        ...(priceTiers
+        price: websitePrice?.price_tiers ?? row.price ?? "",
+        ...(websitePrice?.price_tiers
           ? {
               price_source: "jlcpcb_website",
-              price_checked_at: verified?.price_checked_at,
+              price_checked_at: websitePrice.price_checked_at,
             }
           : {}),
         category: row.category ?? "",

@@ -10,6 +10,7 @@ export interface LiveStockRow {
   category?: string | null
   subcategory?: string | null
   seen_cycle?: string | null
+  price_tiers?: string
 }
 
 export const sqlString = (value: string | null | undefined) =>
@@ -57,6 +58,40 @@ export const liveObservationUpsertSql = (rows: LiveStockRow[]) => {
     WHERE excluded.checked_at >= _jlcsearch_live_stock.checked_at;`
     if (Buffer.byteLength(statement) > 90_000)
       throw new Error("Live stock statement exceeds D1 size limit")
+    statements.push(statement)
+  }
+  return statements.join("\n")
+}
+
+export const livePriceUpdateSql = (rows: LiveStockRow[]) => {
+  // A part can appear on multiple pages, including a later page without tiers.
+  const latest = new Map<number, LiveStockRow>()
+  for (const row of rows) {
+    if (
+      row.price_tiers &&
+      row.stock_checked_at &&
+      row.stock_checked_at >= (latest.get(row.lcsc)?.stock_checked_at ?? 0)
+    ) {
+      latest.set(row.lcsc, row)
+    }
+  }
+  const priced = [...latest.values()]
+  const statements: string[] = []
+  for (let offset = 0; offset < priced.length; offset += 100) {
+    const values = priced
+      .slice(offset, offset + 100)
+      .map(
+        (row) =>
+          `(${row.lcsc},${sqlString(row.price_tiers)},${row.stock_checked_at})`,
+      )
+      .join(",")
+    const statement = `WITH prices(lcsc, tiers, checked_at) AS (VALUES ${values})
+    UPDATE _jlcsearch_live_stock AS stock
+    SET price_tiers = prices.tiers, price_checked_at = prices.checked_at
+    FROM prices WHERE stock.lcsc = prices.lcsc
+      AND (stock.price_checked_at IS NULL OR prices.checked_at >= stock.price_checked_at);`
+    if (Buffer.byteLength(statement) > 90_000)
+      throw new Error("Live price statement exceeds D1 size limit")
     statements.push(statement)
   }
   return statements.join("\n")
