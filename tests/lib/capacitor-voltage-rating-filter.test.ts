@@ -39,10 +39,7 @@ test("capacitor voltage_rating_min filter excludes lower and unknown voltage rat
     })
     const capacitors = result.data.capacitors as Array<{ mfr: string }>
 
-    // Current behavior: voltage_rating_min is ignored for capacitors
     expect(capacitors.map((capacitor) => capacitor.mfr)).toEqual([
-      "UNKNOWN_RATING",
-      "RATED_16V",
       "RATED_100V",
       "RATED_50V",
     ])

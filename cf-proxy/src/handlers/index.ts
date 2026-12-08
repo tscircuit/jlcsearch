@@ -273,6 +273,11 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
       is_basic: { field: "is_basic", type: "boolean" },
       is_preferred: { field: "is_preferred", type: "boolean" },
       capacitance: { field: "capacitance_farads", type: "number_tolerance" },
+      voltage_rating_min: {
+        field: "voltage_rating",
+        type: "number",
+        operator: ">=",
+      },
     },
   },
   microcontroller: {

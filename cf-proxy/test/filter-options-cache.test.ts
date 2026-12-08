@@ -69,7 +69,7 @@ describe("table filter options", () => {
     const html = await capacitor.text()
     expect(html).toContain('value="0805"')
     expect(html).not.toContain('value="0603"')
-    expect(filterQueries).toHaveLength(4)
+    expect(filterQueries).toHaveLength(5)
   })
 
   it("refreshes dropdowns after their 15-minute freshness window", async () => {
