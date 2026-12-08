@@ -140,6 +140,29 @@ describe("exact BOM availability", () => {
         stock_checked_at: new Date(liveCheckedAt * 1000).toISOString(),
         price: 0.8,
       })
+
+      await env.DB.prepare(
+        "INSERT INTO _jlcsearch_live_prices VALUES (?, ?, ?)",
+      )
+        .bind(5981428, "1-29:5.5313,30-:4.5112", liveCheckedAt)
+        .run()
+      expect((await list()).components[0]).toMatchObject({
+        stock: 395771,
+        price: "1-29:5.5313,30-:4.5112",
+        price_source: "jlcpcb_website",
+        price_checked_at: new Date(liveCheckedAt * 1000).toISOString(),
+      })
+      await env.DB.prepare(
+        "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch() WHERE lcsc=5981428",
+      ).run()
+      expect((await list()).components[0].price).toBe("1-29:5.5338,30-:4.5132")
+      await env.DB.prepare(
+        "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
+      ).run()
+      await env.DB.prepare(
+        "UPDATE _jlcsearch_live_prices SET checked_at=unixepoch()-86401 WHERE lcsc=5981428",
+      ).run()
+      expect((await list()).components[0].price).toBe("1-:0.8")
     },
   )
 })

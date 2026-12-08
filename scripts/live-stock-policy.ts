@@ -10,6 +10,7 @@ export interface LiveStockRow {
   category?: string | null
   subcategory?: string | null
   seen_cycle?: string | null
+  price_tiers?: string
 }
 
 export const sqlString = (value: string | null | undefined) =>
@@ -57,6 +58,30 @@ export const liveObservationUpsertSql = (rows: LiveStockRow[]) => {
     WHERE excluded.checked_at >= _jlcsearch_live_stock.checked_at;`
     if (Buffer.byteLength(statement) > 90_000)
       throw new Error("Live stock statement exceeds D1 size limit")
+    statements.push(statement)
+  }
+  return statements.join("\n")
+}
+
+export const livePriceUpsertSql = (rows: LiveStockRow[]) => {
+  const priced = rows.filter((row) => row.price_tiers && row.stock_checked_at)
+  const statements: string[] = []
+  for (let offset = 0; offset < priced.length; offset += 100) {
+    const values = priced
+      .slice(offset, offset + 100)
+      .map(
+        (row) =>
+          `(${row.lcsc},${sqlString(row.price_tiers)},${row.stock_checked_at})`,
+      )
+      .join(",")
+    const statement = `INSERT INTO _jlcsearch_live_prices (lcsc, price_tiers, checked_at)
+    VALUES ${values}
+    ON CONFLICT(lcsc) DO UPDATE SET
+      price_tiers = excluded.price_tiers,
+      checked_at = excluded.checked_at
+    WHERE excluded.checked_at >= _jlcsearch_live_prices.checked_at;`
+    if (Buffer.byteLength(statement) > 90_000)
+      throw new Error("Live price statement exceeds D1 size limit")
     statements.push(statement)
   }
   return statements.join("\n")

@@ -16,6 +16,14 @@ export async function stockDatabase() {
       ),
     ).text(),
   )
+  db.exec(
+    await Bun.file(
+      new URL(
+        "../../cf-proxy/migrations/0029_live_price_tiers.sql",
+        import.meta.url,
+      ),
+    ).text(),
+  )
   for (const table of ["component_catalog", "search_index", "switch"]) {
     db.exec(`CREATE TABLE "${table}" (lcsc INTEGER PRIMARY KEY, stock INTEGER,
       in_stock INTEGER, category TEXT, subcategory TEXT, mfr TEXT)`)

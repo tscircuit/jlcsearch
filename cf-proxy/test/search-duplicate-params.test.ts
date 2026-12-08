@@ -76,7 +76,7 @@ describe("repeated search parameters", () => {
         calls
           .filter((call) => call.method === "first")
           .map((call) => call.values),
-      ).toEqual([[2]])
+      ).toEqual(path === "/components/list.json" ? [[2], [2]] : [[2]])
       const catalogReads = calls.filter((call) => call.method === "all")
       expect(catalogReads).toHaveLength(1)
       expect(catalogReads[0].values).toEqual([2, 100])
