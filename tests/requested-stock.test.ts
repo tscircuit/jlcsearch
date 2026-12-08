@@ -6,7 +6,14 @@ import {
   readRequestedStock,
   requestStock,
 } from "../cf-proxy/src/requested-stock"
-import { refreshRequestedStock } from "../scripts/refresh-requested-stock"
+import {
+  NEW_REQUEST_QUOTA,
+  REQUESTED_STOCK_LIMIT,
+  REQUESTED_STOCK_QUERY,
+  STALE_VERIFIED_QUOTA,
+  buildRequestedStockQuery,
+  refreshRequestedStock,
+} from "../scripts/refresh-requested-stock"
 import { insertPart, stockDatabase } from "./fixtures/live-stock"
 
 const reply = (stock = 35904, code = "C7519") =>
@@ -272,6 +279,314 @@ test("JLCPCB's null-list empty result is unknown, not a pipeline failure or zero
         )
         .get(),
     ).toEqual({ verified_at: null })
+  } finally {
+    db.close()
+  }
+})
+
+test("refresh queue skips <6h fresh rows, prioritizes stale verified parts over probe churn, and demotes failures", async () => {
+  const { db, execute, targets } = await fixture()
+  try {
+    const now = Math.floor(Date.now() / 1000)
+    const makeJson = (lcsc: number, stock: number) =>
+      JSON.stringify({
+        lcsc,
+        mfr: `MFR-${lcsc}`,
+        package: "0402",
+        description: "",
+        is_basic: true,
+        is_preferred: false,
+        is_standard_only: false,
+        stock,
+        price: 0.01,
+      })
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json) VALUES (1525, ?, ?, ?, ?)",
+    ).run(now - 7200, now - 7200, now - 7200, makeJson(1525, 1000))
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json) VALUES (7512, ?, ?, ?, ?)",
+    ).run(now - 300, now - 20 * 86400, now - 20 * 86400, makeJson(7512, 300000))
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json, last_error) VALUES (25744, ?, ?, ?, ?, 'timeout')",
+    ).run(now - 100, now - 7200, now - 20 * 86400, makeJson(25744, 500000))
+
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at) VALUES (999001, ?, 0)",
+    ).run(now - 60)
+
+    const seenOrder: number[] = []
+    const report = await refreshRequestedStock({
+      execute,
+      targets,
+      now: () => now,
+      pause: async () => {},
+      fetcher: (async (_url: any, init: any) => {
+        const keyword: string = JSON.parse(init.body).keyword
+        const id = Number(keyword.slice(1))
+        seenOrder.push(id)
+        return reply(12345, keyword)
+      }) as any,
+    })
+
+    expect(seenOrder).toEqual([7512, 999001, 25744])
+    expect(report.map((r) => r.lcsc)).toEqual([7512, 999001, 25744])
+  } finally {
+    db.close()
+  }
+})
+
+test("refresh queue reserves capacity for both stale BOM parts and new IDs without starving either", async () => {
+  const { db } = await fixture()
+  try {
+    const now = Math.floor(Date.now() / 1000)
+    const makeJson = (lcsc: number) =>
+      JSON.stringify({
+        lcsc,
+        mfr: `MFR-${lcsc}`,
+        package: "0402",
+        description: "",
+        is_basic: true,
+        is_preferred: false,
+        is_standard_only: false,
+        stock: 100,
+        price: 0.01,
+      })
+
+    const insertVerified = db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json) VALUES (?, ?, ?, ?, ?)",
+    )
+    const insertNew = db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at) VALUES (?, ?, 0)",
+    )
+    const insertFailed = db.query(
+      "INSERT INTO _jlcsearch_requested_parts (lcsc, requested_at, attempted_at, verified_at, component_json, last_error) VALUES (?, ?, ?, ?, ?, 'timeout')",
+    )
+
+    // Case 1: 5 stale BOM parts behind 350 new probes and 20 un-re-requested
+    // failed refreshes -> all 5 BOM parts run first, plus 295 newest probes.
+    for (let i = 0; i < 5; i++) {
+      const verifiedAt = now - (29 - i) * 86400
+      insertVerified.run(
+        1000 + i,
+        now - 3600,
+        verifiedAt,
+        verifiedAt,
+        makeJson(1000 + i),
+      )
+    }
+    for (let i = 0; i < 350; i++) {
+      insertNew.run(50000 + i, now - 1000 + i)
+    }
+    for (let i = 0; i < 20; i++) {
+      insertFailed.run(
+        90000 + i,
+        now - 8000,
+        now - 7200,
+        now - 20 * 86400,
+        makeJson(90000 + i),
+      )
+    }
+
+    const case1 = (
+      db.query(REQUESTED_STOCK_QUERY).all() as { lcsc: number }[]
+    ).map((r) => r.lcsc)
+    expect(case1).toHaveLength(REQUESTED_STOCK_LIMIT)
+    expect(case1.slice(0, 5)).toEqual([1000, 1001, 1002, 1003, 1004])
+    expect(case1.slice(5).every((id) => id >= 50000 && id < 50350)).toBe(true)
+
+    // Case 2: 500 stale verified BOM parts + 100 newly requested IDs
+    // -> 200 oldest-verified BOM parts + all 100 new IDs (no new-ID starvation).
+    db.exec("DELETE FROM _jlcsearch_requested_parts;")
+    for (let i = 0; i < 500; i++) {
+      const verifiedAt = now - 7 * 3600 - (500 - i) * 60
+      insertVerified.run(
+        20000 + i,
+        now - 3600,
+        verifiedAt,
+        verifiedAt,
+        makeJson(20000 + i),
+      )
+    }
+    for (let i = 0; i < 100; i++) {
+      insertNew.run(70000 + i, now - 1200 + i)
+    }
+
+    const case2 = (
+      db.query(REQUESTED_STOCK_QUERY).all() as { lcsc: number }[]
+    ).map((r) => r.lcsc)
+    expect(case2).toHaveLength(REQUESTED_STOCK_LIMIT)
+    const stalePicked2 = case2.filter((id) => id >= 20000 && id < 20500)
+    const newPicked2 = case2.filter((id) => id >= 70000 && id < 70100)
+    expect(stalePicked2).toHaveLength(STALE_VERIFIED_QUOTA)
+    expect(stalePicked2[0]).toBe(20000)
+    expect(stalePicked2[STALE_VERIFIED_QUOTA - 1]).toBe(
+      20000 + STALE_VERIFIED_QUOTA - 1,
+    )
+    expect(newPicked2).toHaveLength(NEW_REQUEST_QUOTA)
+
+    // Case 3: 500 stale verified BOM parts + only 20 new IDs
+    // -> unused 80 new-ID slots spill over to stale BOM parts (280 + 20 = 300).
+    db.exec("DELETE FROM _jlcsearch_requested_parts WHERE lcsc >= 70020;")
+    const case3 = (
+      db.query(REQUESTED_STOCK_QUERY).all() as { lcsc: number }[]
+    ).map((r) => r.lcsc)
+    expect(case3).toHaveLength(REQUESTED_STOCK_LIMIT)
+    expect(case3.filter((id) => id >= 20000 && id < 20500)).toHaveLength(280)
+    expect(case3.filter((id) => id >= 70000 && id < 70020)).toHaveLength(20)
+
+    // Case 4: explicitly requeued verified parts run at the very front even if
+    // verified <6h ago, and requeued never-seen IDs follow immediately behind
+    // ahead of older new IDs and idle verified rows.
+    db.exec("DELETE FROM _jlcsearch_requested_parts;")
+    for (let i = 0; i < 500; i++) {
+      const vt = now - 7 * 3600 - i * 60
+      insertVerified.run(31000 + i, vt - 60, vt, vt, makeJson(31000 + i))
+    }
+    for (let i = 0; i < 150; i++) {
+      insertNew.run(32000 + i, now - 600 + i)
+    }
+    insertVerified.run(
+      30001,
+      now - 3 * 3600 - 60,
+      now - 3 * 3600,
+      now - 3 * 3600,
+      makeJson(30001),
+    )
+    insertVerified.run(
+      30002,
+      now - 20 * 3600 - 60,
+      now - 20 * 3600,
+      now - 20 * 3600,
+      makeJson(30002),
+    )
+    insertVerified.run(
+      30003,
+      now - 20 * 86400 - 60,
+      now - 20 * 86400,
+      now - 20 * 86400,
+      makeJson(30003),
+    )
+    insertVerified.run(30004, now - 60, now - 7200, now - 1800, makeJson(30004))
+    const requeueIds = [30001, 30002, 30003, 30005, 30006]
+    db.exec(`INSERT INTO _jlcsearch_requested_parts (lcsc,requested_at)
+      VALUES ${requeueIds.map((id) => `(${id},${now})`).join(",")}
+      ON CONFLICT(lcsc) DO UPDATE SET requested_at=excluded.requested_at, attempted_at=0;`)
+    const case4 = (
+      db.query(REQUESTED_STOCK_QUERY).all() as { lcsc: number }[]
+    ).map((r) => r.lcsc)
+    expect(case4).toHaveLength(REQUESTED_STOCK_LIMIT)
+    expect(case4.slice(0, 3)).toEqual([30003, 30002, 30001])
+    expect(case4.slice(3, 5)).toEqual([30005, 30006])
+    expect(case4).not.toContain(30004)
+
+    // Case 5: idle one-off verified probes (requested_at <= verified_at) neither
+    // starve actively re-requested BOM parts nor cap new-ID throughput.
+    db.exec("DELETE FROM _jlcsearch_requested_parts;")
+    for (let i = 0; i < 500; i++) {
+      const vt = now - 20 * 86400 - i * 60
+      insertVerified.run(40000 + i, vt - 60, vt, vt, makeJson(40000 + i))
+    }
+    for (let i = 0; i < 5; i++) {
+      const vt = now - 7 * 3600 - i * 60
+      insertVerified.run(41000 + i, now - 60, vt, vt, makeJson(41000 + i))
+    }
+    for (let i = 0; i < 300; i++) {
+      insertNew.run(42000 + i, now - 1000 + i)
+    }
+    const case5 = (
+      db.query(REQUESTED_STOCK_QUERY).all() as { lcsc: number }[]
+    ).map((r) => r.lcsc)
+    expect(case5).toHaveLength(REQUESTED_STOCK_LIMIT)
+    expect(case5.slice(0, 5)).toEqual([41004, 41003, 41002, 41001, 41000])
+    expect(case5.slice(5).every((id) => id >= 42000 && id < 42300)).toBe(true)
+
+    // When fewer new IDs are waiting, spare capacity refreshes idle verified rows.
+    db.exec("DELETE FROM _jlcsearch_requested_parts WHERE lcsc >= 42010;")
+    const case5Idle = (
+      db.query(REQUESTED_STOCK_QUERY).all() as { lcsc: number }[]
+    ).map((r) => r.lcsc)
+    expect(case5Idle).toHaveLength(REQUESTED_STOCK_LIMIT)
+    expect(case5Idle.filter((id) => id >= 41000 && id < 41005)).toHaveLength(5)
+    expect(case5Idle.filter((id) => id >= 42000 && id < 42010)).toHaveLength(10)
+    expect(case5Idle.filter((id) => id >= 40000 && id < 40500)).toHaveLength(
+      285,
+    )
+
+    // Case 6: an explicit 300-ID REQUESTED_PARTS_FILE audit of never-seen IDs
+    // runs in full via priorityIds even when 500 active stale BOM parts wait.
+    db.exec("DELETE FROM _jlcsearch_requested_parts;")
+    for (let i = 0; i < 500; i++) {
+      const vt = now - 20 * 3600 - i * 60
+      insertVerified.run(60000 + i, now - 60, vt, vt, makeJson(60000 + i))
+    }
+    const auditFileIds = Array.from({ length: 300 }, (_, i) => 61000 + i)
+    for (const id of auditFileIds) {
+      insertNew.run(id, now)
+    }
+    const case6 = (
+      db.query(buildRequestedStockQuery(auditFileIds)).all() as {
+        lcsc: number
+      }[]
+    ).map((r) => r.lcsc)
+    expect(case6).toHaveLength(REQUESTED_STOCK_LIMIT)
+    expect(case6.every((id) => id >= 61000 && id < 61300)).toBe(true)
+
+    // Case 7: a previously failed BOM part that gets re-requested retries after
+    // healthy active BOMs and the new-ID quota, ahead of new-ID spillover and
+    // idle verified probes, ordered round-robin by attempted_at; an un-re-requested
+    // failed probe stays behind idle rows.
+    db.exec("DELETE FROM _jlcsearch_requested_parts;")
+    for (let i = 0; i < 500; i++) {
+      const vt = now - 20 * 86400 - i * 60
+      insertVerified.run(71000 + i, vt - 60, vt, vt, makeJson(71000 + i))
+    }
+    for (let i = 0; i < 3; i++) {
+      const vt = now - 7 * 3600 - i * 60
+      insertVerified.run(72000 + i, now - 60, vt, vt, makeJson(72000 + i))
+    }
+    for (let i = 0; i < 300; i++) {
+      insertNew.run(73000 + i, now - 1000 + i)
+    }
+    // Re-requested failed BOMs: 74001 has older attempted_at than 74002 despite
+    // newer verified_at, so 74001 must retry before 74002.
+    insertFailed.run(
+      74001,
+      now - 100,
+      now - 9000,
+      now - 8 * 3600,
+      makeJson(74001),
+    )
+    insertFailed.run(
+      74002,
+      now - 100,
+      now - 7200,
+      now - 25 * 86400,
+      makeJson(74002),
+    )
+    // Failed probe that was NOT re-requested since its failed attempt.
+    insertFailed.run(
+      74003,
+      now - 9000,
+      now - 7200,
+      now - 25 * 86400,
+      makeJson(74003),
+    )
+    const case7 = (
+      db.query(REQUESTED_STOCK_QUERY).all() as { lcsc: number }[]
+    ).map((r) => r.lcsc)
+    expect(case7).toHaveLength(REQUESTED_STOCK_LIMIT)
+    expect(case7.slice(0, 3)).toEqual([72002, 72001, 72000])
+    expect(
+      case7.slice(3, 3 + NEW_REQUEST_QUOTA).every((id) => id >= 73000),
+    ).toBe(true)
+    expect(case7.slice(3 + NEW_REQUEST_QUOTA, 5 + NEW_REQUEST_QUOTA)).toEqual([
+      74001, 74002,
+    ])
+    expect(case7).not.toContain(74003)
+    expect(case7.filter((id) => id >= 71000 && id < 71500)).toHaveLength(0)
   } finally {
     db.close()
   }
