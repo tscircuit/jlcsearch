@@ -11,7 +11,7 @@ import {
 } from "./generate-stock-sync-sql"
 import {
   type LiveStockRow,
-  livePriceUpsertSql,
+  livePriceUpdateSql,
   sqlString,
 } from "./live-stock-policy"
 import {
@@ -227,7 +227,7 @@ export async function crawlCategory({
     // valid quantity once, then let the distinct-count check reject coverage.
     const distinct = [...new Map(batch.map((row) => [row.lcsc, row])).values()]
     await execute(`${createStockSyncBatchSql(distinct, targets, true)}
-      ${livePriceUpsertSql(batch)}
+      ${livePriceUpdateSql(batch)}
       INSERT INTO _jlcsearch_stock_categories
         (category, subcategory, next_page, cycle, expected_total, attempted_at, consistent, web_category, web_subcategory)
       VALUES (${sqlString(c.category)},${sqlString(c.subcategory)},${page},${sqlString(cycle)},${total},${now()},${consistent},${sqlString(c.web_category)},${sqlString(c.web_subcategory)})

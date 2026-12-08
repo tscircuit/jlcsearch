@@ -63,8 +63,19 @@ export const liveObservationUpsertSql = (rows: LiveStockRow[]) => {
   return statements.join("\n")
 }
 
-export const livePriceUpsertSql = (rows: LiveStockRow[]) => {
-  const priced = rows.filter((row) => row.price_tiers && row.stock_checked_at)
+export const livePriceUpdateSql = (rows: LiveStockRow[]) => {
+  // A part can appear on multiple pages, including a later page without tiers.
+  const latest = new Map<number, LiveStockRow>()
+  for (const row of rows) {
+    if (
+      row.price_tiers &&
+      row.stock_checked_at &&
+      row.stock_checked_at >= (latest.get(row.lcsc)?.stock_checked_at ?? 0)
+    ) {
+      latest.set(row.lcsc, row)
+    }
+  }
+  const priced = [...latest.values()]
   const statements: string[] = []
   for (let offset = 0; offset < priced.length; offset += 100) {
     const values = priced
@@ -74,12 +85,11 @@ export const livePriceUpsertSql = (rows: LiveStockRow[]) => {
           `(${row.lcsc},${sqlString(row.price_tiers)},${row.stock_checked_at})`,
       )
       .join(",")
-    const statement = `INSERT INTO _jlcsearch_live_prices (lcsc, price_tiers, checked_at)
-    VALUES ${values}
-    ON CONFLICT(lcsc) DO UPDATE SET
-      price_tiers = excluded.price_tiers,
-      checked_at = excluded.checked_at
-    WHERE excluded.checked_at >= _jlcsearch_live_prices.checked_at;`
+    const statement = `WITH prices(lcsc, tiers, checked_at) AS (VALUES ${values})
+    UPDATE _jlcsearch_live_stock AS stock
+    SET price_tiers = prices.tiers, price_checked_at = prices.checked_at
+    FROM prices WHERE stock.lcsc = prices.lcsc
+      AND (stock.price_checked_at IS NULL OR prices.checked_at >= stock.price_checked_at);`
     if (Buffer.byteLength(statement) > 90_000)
       throw new Error("Live price statement exceeds D1 size limit")
     statements.push(statement)

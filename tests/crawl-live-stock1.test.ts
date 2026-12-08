@@ -112,13 +112,18 @@ test("records website tiers with their observation time and preserves them acros
     expect(
       db.query("SELECT stock FROM search_index WHERE lcsc=2060769").get(),
     ).toEqual({ stock: 14000 })
-    expect(db.query("SELECT * FROM _jlcsearch_live_prices").all()).toEqual([
-      {
-        lcsc: 2060769,
-        price_tiers: "1-29:5.5313,30-:4.5112",
-        checked_at: checkedAt,
-      },
-    ])
+    expect(
+      db
+        .query(
+          "SELECT observed_stock, checked_at, price_tiers, price_checked_at FROM _jlcsearch_live_stock WHERE lcsc=2060769",
+        )
+        .get(),
+    ).toEqual({
+      observed_stock: 14000,
+      checked_at: checkedAt + 1,
+      price_tiers: "1-29:5.5313,30-:4.5112",
+      price_checked_at: checkedAt,
+    })
   } finally {
     db.close()
   }

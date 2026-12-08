@@ -73,14 +73,15 @@ export function formatWebsitePriceTiers(prices: unknown): string | undefined {
 
 export async function readCrawledPrice(db: StockDatabase, lcsc: number) {
   const row = await db
-    .prepare(`SELECT price_tiers, checked_at FROM _jlcsearch_live_prices
-      WHERE lcsc = ? AND checked_at >= unixepoch() - ${EXACT_PRICE_MAX_AGE}`)
+    .prepare(`SELECT price_tiers, price_checked_at FROM _jlcsearch_live_stock
+      WHERE lcsc = ? AND price_tiers IS NOT NULL
+        AND price_checked_at >= unixepoch() - ${EXACT_PRICE_MAX_AGE}`)
     .bind(lcsc)
-    .first<{ price_tiers: string; checked_at: number }>()
+    .first<{ price_tiers: string; price_checked_at: number }>()
   return (
     row && {
       price_tiers: row.price_tiers,
-      price_checked_at: new Date(row.checked_at * 1000).toISOString(),
+      price_checked_at: new Date(row.price_checked_at * 1000).toISOString(),
     }
   )
 }

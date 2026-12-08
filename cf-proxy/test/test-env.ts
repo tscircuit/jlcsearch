@@ -165,15 +165,12 @@ export async function createLiveStockTables(db: D1Database) {
   await db.batch([
     db.prepare(`CREATE TABLE _jlcsearch_live_stock (
       lcsc INTEGER PRIMARY KEY, observed_stock INTEGER, checked_at INTEGER NOT NULL,
-      expired INTEGER NOT NULL DEFAULT 0
+      expired INTEGER NOT NULL DEFAULT 0, price_tiers TEXT, price_checked_at INTEGER
     )`),
     db.prepare(`CREATE TABLE _jlcsearch_stock_policy (
       id INTEGER PRIMARY KEY, max_age_seconds INTEGER NOT NULL
     )`),
     db.prepare("INSERT INTO _jlcsearch_stock_policy VALUES (1, 72 * 3600)"),
-    db.prepare(`CREATE TABLE _jlcsearch_live_prices (
-      lcsc INTEGER PRIMARY KEY, price_tiers TEXT NOT NULL, checked_at INTEGER NOT NULL
-    )`),
   ])
 }
 
