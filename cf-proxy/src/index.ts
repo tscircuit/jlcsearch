@@ -10,6 +10,7 @@ import { getD1Handler, getD1RouteParams } from "./d1-routes"
 import { getD1Client } from "./db/get-d1-client"
 import { logD1OperationError } from "./d1-observability"
 import { handleEasyEdaComponentCache } from "./easyeda-component-cache"
+import { refreshPartPrice } from "./refresh-part-price"
 import { renderD1TablePage, renderHomePage } from "./render"
 import {
   searchIndex,
@@ -200,9 +201,12 @@ const buildMethodNotAllowedResponse = (
   contentType:
     | "application/json"
     | "text/html; charset=utf-8" = "application/json",
+  allowedMethod = "GET",
 ): Response => {
   const headers = new Headers({
     "content-type": contentType,
+    allow: `${allowedMethod}, OPTIONS`,
+    "cache-control": "no-store",
   })
   addCorsHeaders(headers, origin)
 
@@ -309,10 +313,15 @@ const worker = {
       return buildHealthResponse(origin)
     }
 
-    if (request.method !== "GET") {
+    const refreshPrice =
+      (pathname === "/api/search" || pathname === "/components/list") &&
+      url.searchParams.get("refresh_price") === "true"
+    const allowedMethod = refreshPrice ? "POST" : "GET"
+    if (request.method !== allowedMethod) {
       return buildMethodNotAllowedResponse(
         origin,
         getPreferredContentType(request, url),
+        allowedMethod,
       )
     }
 
@@ -524,6 +533,15 @@ async function tryD1Route(
       if (error instanceof InvalidSearchQueryError)
         return buildInvalidSearchResponse(error, origin, isApi || isJsonRequest)
       throw error
+    }
+    if (request.method === "POST") {
+      const lcsc = exactLcsc(url.searchParams.get(isApi ? "q" : "search"))
+      if (lcsc === null) return buildD1InvalidLcscResponse(origin)
+      const failure = await refreshPartPrice(env.DB, lcsc, request)
+      if (failure) return failure
+      return isApi
+        ? handleD1Search(url, env, origin)
+        : handleD1ComponentsList(url, isJsonRequest, env, origin)
     }
   }
 

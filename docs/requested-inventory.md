@@ -31,6 +31,20 @@ empty result if no metadata exists. The availability caller must distinguish
 unknown stock from confirmed zero. Existing saved circuit warnings require a
 rebuild after the inventory data is corrected.
 
+## Staff price refresh
+
+Staff can refresh an exact part with their tscircuit session token.
+
+```sh
+curl --fail-with-body -X POST \
+  -H "Authorization: Bearer $TSCIRCUIT_SESSION_TOKEN" \
+  'https://jlcsearch.tscircuit.com/components/list.json?search=C2060769&refresh_price=true'
+```
+
+The quote response includes the verified quantity tiers and `price_checked_at`.
+The same flag on `POST /api/search?q=C2060769` returns the numeric price.
+A supplier lookup without valid tiers returns an error and preserves the saved price.
+
 ## Deploy and audit a BOM
 
 Apply D1 migrations before deploying the Worker. Merge the workflow changes so
