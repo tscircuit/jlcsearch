@@ -33,14 +33,15 @@ rebuild after the inventory data is corrected.
 
 ## Staff price refresh
 
-Signed-in staff can request current part prices when estimating a board.
+Signed-in staff can refresh one BOM part by its LCSC number when estimating a board.
 
 ```sh
-tsci quote estimate board.circuit.tsx --quantity 30 --assembled 30 --refresh-prices
+tsci quote estimate board.circuit.tsx --quantity 30 --assembled 30 --refresh-price C2060769
 ```
 
-The CLI uses the session from `tsci auth login` or `TSCIRCUIT_TOKEN`. For each exact
-part, it sends a bearer-authenticated `POST /components/list.json?search=C2060769&refresh_price=true`.
+The CLI uses the session from `tsci auth login` or `TSCIRCUIT_TOKEN` to send
+`POST /components/list.json?search=C2060769&refresh_price=true` for the selected part.
+Other BOM parts use ordinary jlcsearch lookups.
 The API returns verified quantity tiers and `price_checked_at`.
 A supplier lookup without valid tiers returns an error and preserves the saved price.
 
