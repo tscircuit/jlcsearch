@@ -36,7 +36,7 @@ rebuild after the inventory data is corrected.
 Signed-in staff can refresh one part directly or while estimating a board.
 
 ```sh
-tsci quote refresh-price C2060769
+tsci quote refresh-component-price C2060769
 tsci quote estimate board.circuit.tsx --quantity 30 --assembled 30 --refresh-price C2060769
 ```
 
