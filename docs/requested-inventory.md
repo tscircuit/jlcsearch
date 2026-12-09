@@ -33,16 +33,15 @@ rebuild after the inventory data is corrected.
 
 ## Staff price refresh
 
-Staff can refresh an exact part with their tscircuit session token.
+Signed-in staff can request current part prices when estimating a board.
 
 ```sh
-curl --fail-with-body -X POST \
-  -H "Authorization: Bearer $TSCIRCUIT_SESSION_TOKEN" \
-  'https://jlcsearch.tscircuit.com/components/list.json?search=C2060769&refresh_price=true'
+tsci quote estimate board.circuit.tsx --quantity 30 --assembled 30 --refresh-prices
 ```
 
-The quote response includes the verified quantity tiers and `price_checked_at`.
-The same flag on `POST /api/search?q=C2060769` returns the numeric price.
+The CLI uses the session from `tsci auth login` or `TSCIRCUIT_TOKEN`. For each exact
+part, it sends a bearer-authenticated `POST /components/list.json?search=C2060769&refresh_price=true`.
+The API returns verified quantity tiers and `price_checked_at`.
 A supplier lookup without valid tiers returns an error and preserves the saved price.
 
 ## Deploy and audit a BOM
