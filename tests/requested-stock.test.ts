@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite"
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import { refreshPartPrice } from "../cf-proxy/src/refresh-part-price"
 import {
   exactLcsc,
   fetchExactStock,
@@ -34,7 +35,7 @@ const adapter = (db: Database) =>
       return {
         bind(...args: any[]) {
           return {
-            async run() {
+            run() {
               query.run(...args)
             },
             async first() {
@@ -43,6 +44,11 @@ const adapter = (db: Database) =>
           }
         },
       }
+    },
+    async batch(statements: { run(): void }[]) {
+      db.transaction(() => {
+        for (const statement of statements) statement.run()
+      })()
     },
   }) as any
 
@@ -136,6 +142,64 @@ test("records exact website price breaks and rejects invalid or duplicate tiers"
   expect(
     (await fetchPart([{ ...prices[0], productPrice: -1 }])).price_tiers,
   ).toBeUndefined()
+})
+
+test("a background refresh keeps the exact unit price when JLCPCB returns only tiers", async () => {
+  const { db, execute, targets, d1 } = await fixture()
+  const lcsc = 2060769
+  const supplierReply = (stockCount: number, unitPrice: number) =>
+    Response.json({
+      code: 200,
+      data: {
+        componentPageInfo: {
+          list: [
+            {
+              componentCode: "C2060769",
+              componentModelEn: "INA240A1DR",
+              stockCount,
+              componentPrices: [
+                { startNumber: 30, endNumber: -1, productPrice: 4.2372 },
+                { startNumber: 1, endNumber: 29, productPrice: unitPrice },
+              ],
+            },
+          ],
+        },
+      },
+    })
+  const fetchMock = spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("Unexpected network request"))
+    .mockResolvedValueOnce(Response.json({ is_tscircuit_staff: true }))
+    .mockResolvedValueOnce(supplierReply(14303, 4.8621))
+    .mockResolvedValueOnce(supplierReply(14442, 4.9063))
+  try {
+    const request = new Request("https://jlcsearch.tscircuit.com", {
+      method: "POST",
+      headers: { authorization: "Bearer test-session" },
+    })
+    expect(await refreshPartPrice(d1, lcsc, request)).toBeNull()
+    expect((await readRequestedStock(d1, lcsc))?.price).toBe(4.8621)
+
+    // Age the observation enough for the scheduled job to select it again.
+    db.query(
+      `UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-3601,
+        attempted_at=unixepoch()-3601 WHERE lcsc=?`,
+    ).run(lcsc)
+    await refreshRequestedStock({
+      execute,
+      targets,
+      pause: async () => {},
+    })
+    expect(
+      await readRequestedStock(d1, lcsc, { includePriceTiers: true }),
+    ).toMatchObject({
+      stock: 14442,
+      price: 4.9063,
+      price_tiers: "1-29:4.9063,30-:4.2372",
+    })
+  } finally {
+    fetchMock.mockRestore()
+    db.close()
+  }
 })
 
 test("BOM demand restores stock in all tables, preserves true zero, and survives catalog replacement", async () => {

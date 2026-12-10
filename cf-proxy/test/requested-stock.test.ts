@@ -4,19 +4,148 @@ import { createLiveStockTables } from "./test-env"
 
 const workerTest = "Bun" in globalThis ? it.skip : it
 
+async function createInventoryTables(db: D1Database) {
+  await createLiveStockTables(db)
+  await db
+    .prepare(`CREATE TABLE _jlcsearch_requested_parts (
+    lcsc INTEGER PRIMARY KEY, requested_at INTEGER NOT NULL, attempted_at INTEGER DEFAULT 0,
+    verified_at INTEGER, component_json TEXT, last_error TEXT)`)
+    .run()
+  await db
+    .prepare(`CREATE TABLE search_index (
+    lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
+    price TEXT, price1 REAL, basic INTEGER, preferred INTEGER, category TEXT,
+    subcategory TEXT, search_text TEXT)`)
+    .run()
+}
+
 describe("exact BOM availability", () => {
+  workerTest(
+    "only a verified staff session can refresh and persist exact JLCPCB tiers",
+    async () => {
+      const { env, fetchMock } = await import("cloudflare:test")
+      await createInventoryTables(env.DB)
+      const path = "/components/list.json?search=C2060769"
+      const refresh = `${path}&refresh_price=true`
+      const lookup = (url: string, method = "GET", bearer?: string) =>
+        worker.fetch(
+          new Request(`https://example.com${url}`, {
+            method,
+            headers: bearer ? { authorization: `Bearer ${bearer}` } : {},
+          }),
+          { ...env, USE_D1: "true" },
+          { waitUntil() {} } as any,
+        )
+      fetchMock.activate()
+      fetchMock.disableNetConnect()
+      const role = (status: number, body: object) =>
+        fetchMock
+          .get("https://api.tscircuit.com")
+          .intercept({
+            path: "/sessions/check_staff",
+            headers: { authorization: "Bearer test-session" },
+          })
+          .reply(status, body)
+      const supplier = (list: object[]) =>
+        fetchMock
+          .get("https://jlcpcb.com")
+          .intercept({
+            method: "POST",
+            path: "/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList/v2",
+            headers: (headers) => !("authorization" in headers),
+            body: (body) => JSON.parse(String(body)).keyword === "C2060769",
+          })
+          .reply(200, {
+            code: 200,
+            data: { componentPageInfo: { total: list.length, list } },
+          })
+      const perform = () => lookup(refresh, "POST", "test-session")
+      try {
+        expect((await lookup(refresh)).status).toBe(405)
+        expect(
+          (await lookup(refresh + "&is_tscircuit_staff=true", "POST")).status,
+        ).toBe(401)
+        expect(
+          (
+            await lookup(
+              "/api/search?q=amplifier&refresh_price=true",
+              "POST",
+              "test-session",
+            )
+          ).status,
+        ).toBe(400)
+        role(401, {})
+        expect((await perform()).status).toBe(401)
+        role(200, { is_tscircuit_staff: false })
+        expect((await perform()).status).toBe(403)
+        role(200, { is_tscircuit_staff: "true" })
+        expect((await perform()).status).toBe(503)
+        expect(
+          await env.DB.prepare(
+            "SELECT COUNT(*) AS n FROM _jlcsearch_requested_parts",
+          ).first("n"),
+        ).toBe(0)
+
+        const part = {
+          componentCode: "C2060769",
+          componentModelEn: "INA240A1DR",
+          stockCount: 14303,
+        }
+        role(200, { is_tscircuit_staff: true })
+        supplier([
+          {
+            ...part,
+            componentPrices: [
+              { startNumber: 1, endNumber: 29, productPrice: 4.8621 },
+              { startNumber: 30, endNumber: -1, productPrice: 4.2372 },
+            ],
+          },
+        ])
+        const result = await perform()
+        expect(result.status).toBe(200)
+        expect(result.headers.get("cache-control")).toBe("no-store")
+        const data = await result.json<any>()
+        expect(data.components[0]).toMatchObject({
+          lcsc: 2060769,
+          stock: 14303,
+          price: "1-29:4.8621,30-:4.2372",
+          price_source: "jlcpcb_website",
+          price_checked_at: expect.any(String),
+        })
+        role(200, { is_tscircuit_staff: true })
+        supplier([part])
+        expect((await perform()).status).toBe(502)
+        role(200, { is_tscircuit_staff: true })
+        supplier([])
+        expect((await perform()).status).toBe(404)
+        expect(await (await lookup(path)).json()).toEqual(data)
+        role(200, { is_tscircuit_staff: true })
+        supplier([
+          {
+            ...part,
+            componentPrices: [
+              { startNumber: 1, endNumber: -1, productPrice: 4.99 },
+            ],
+          },
+        ])
+        const numeric = await lookup(
+          "/api/search?q=C2060769&refresh_price=true",
+          "POST",
+          "test-session",
+        )
+        expect((await numeric.json<any>()).components[0].price).toBe(4.99)
+        fetchMock.assertNoPendingInterceptors()
+      } finally {
+        fetchMock.deactivate()
+      }
+    },
+  )
+
   workerTest(
     "enrolls misses, returns unknown/zero honestly, and ignores stale response caches",
     async () => {
       const { env } = await import("cloudflare:test")
-      await createLiveStockTables(env.DB)
-      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS _jlcsearch_requested_parts (
-      lcsc INTEGER PRIMARY KEY, requested_at INTEGER NOT NULL, attempted_at INTEGER DEFAULT 0,
-      verified_at INTEGER, component_json TEXT, last_error TEXT)`).run()
-      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS search_index (
-      lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
-      price TEXT, price1 REAL, basic INTEGER, preferred INTEGER, category TEXT,
-      subcategory TEXT, search_text TEXT)`).run()
+      await createInventoryTables(env.DB)
       await env.DB.prepare(
         "INSERT INTO search_index (lcsc,mfr,stock) VALUES (7519,'USBLC6-2SC6',NULL), (970725,'CH224K',0)",
       ).run()

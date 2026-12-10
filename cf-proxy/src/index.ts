@@ -10,6 +10,7 @@ import { getD1Handler, getD1RouteParams } from "./d1-routes"
 import { getD1Client } from "./db/get-d1-client"
 import { logD1OperationError } from "./d1-observability"
 import { handleEasyEdaComponentCache } from "./easyeda-component-cache"
+import { refreshPartPrice } from "./refresh-part-price"
 import { renderD1TablePage, renderHomePage } from "./render"
 import {
   searchIndex,
@@ -200,9 +201,12 @@ const buildMethodNotAllowedResponse = (
   contentType:
     | "application/json"
     | "text/html; charset=utf-8" = "application/json",
+  allowedMethod = "GET",
 ): Response => {
   const headers = new Headers({
     "content-type": contentType,
+    allow: `${allowedMethod}, OPTIONS`,
+    "cache-control": "no-store",
   })
   addCorsHeaders(headers, origin)
 
@@ -309,10 +313,15 @@ const worker = {
       return buildHealthResponse(origin)
     }
 
-    if (request.method !== "GET") {
+    const refreshPrice =
+      (pathname === "/api/search" || pathname === "/components/list") &&
+      url.searchParams.get("refresh_price") === "true"
+    const allowedMethod = refreshPrice ? "POST" : "GET"
+    if (request.method !== allowedMethod) {
       return buildMethodNotAllowedResponse(
         origin,
         getPreferredContentType(request, url),
+        allowedMethod,
       )
     }
 
@@ -514,10 +523,11 @@ async function tryD1Route(
 
   if (pathname === "/api/search" || pathname === "/components/list") {
     const isApi = pathname === "/api/search"
+    const query = url.searchParams.get(isApi ? "q" : "search")
     try {
       // Validate before cache lookup and exact-part demand recording as well.
       validateSearchQuery({
-        q: url.searchParams.get(isApi ? "q" : "search") ?? undefined,
+        q: query ?? undefined,
         limit: isApi ? (url.searchParams.get("limit") ?? undefined) : undefined,
       })
     } catch (error) {
@@ -525,6 +535,20 @@ async function tryD1Route(
         return buildInvalidSearchResponse(error, origin, isApi || isJsonRequest)
       throw error
     }
+    const lcsc = exactLcsc(query)
+    if (lcsc !== null) {
+      if (request.method === "POST") {
+        const failure = await refreshPartPrice(env.DB, lcsc, request)
+        if (failure) return failure
+      } else {
+        // Record exact demand even when an older empty response was cached.
+        await recordStockRequest(env, lcsc)
+      }
+      return isApi
+        ? handleD1Search(url, env, origin)
+        : handleD1ComponentsList(url, isJsonRequest, env, origin)
+    }
+    if (request.method === "POST") return buildD1InvalidLcscResponse(origin)
   }
 
   if (pathname.startsWith(FOOTPRINTER_STRINGS_API_PREFIX)) {
@@ -532,12 +556,6 @@ async function tryD1Route(
   }
 
   if (pathname === "/api/search") {
-    const lcsc = exactLcsc(url.searchParams.get("q"))
-    if (lcsc !== null) {
-      // Demand must be recorded even when an older empty response was cached.
-      await recordStockRequest(env, lcsc)
-      return handleD1Search(url, env, origin)
-    }
     const routeUrl = keepRouteParams(url, routeParams ?? [])
     return handleCachedD1Response(
       normalizeSearchCacheUrl(routeUrl, "q"),
@@ -550,11 +568,6 @@ async function tryD1Route(
   }
 
   if (pathname === "/components/list") {
-    const lcsc = exactLcsc(url.searchParams.get("search"))
-    if (lcsc !== null) {
-      await recordStockRequest(env, lcsc)
-      return handleD1ComponentsList(url, isJsonRequest, env, origin)
-    }
     const routeUrl = keepRouteParams(url, routeParams ?? [])
     const cacheUrl = getD1RepresentationCacheUrl(routeUrl, isJsonRequest)
     return handleCachedD1Response(
