@@ -1,4 +1,4 @@
-import { extractMinQPrice } from "../../lib/util/extract-min-quantity-price"
+import type { D1Database } from "@cloudflare/workers-types"
 import { addCorsHeaders } from "./cache-service"
 import { logD1OperationError } from "./d1-observability"
 import { ExactPartNotFoundError, fetchExactStock } from "./requested-stock"
@@ -29,7 +29,8 @@ export async function refreshPartPrice(
     )
     if (response.status === 401) return error(401, "invalid_session")
     if (!response.ok) return error(503, "staff_check_unavailable")
-    const session = await response.json<{ is_tscircuit_staff?: boolean }>()
+    const session: { is_tscircuit_staff?: boolean } | null =
+      await response.json()
     if (session?.is_tscircuit_staff === false)
       return error(403, "staff_required")
     if (session?.is_tscircuit_staff !== true)
@@ -47,7 +48,6 @@ export async function refreshPartPrice(
       : error(502, "jlcpcb_unavailable")
   }
   if (!part.price_tiers) return error(502, "jlcpcb_price_unavailable")
-  part.price ??= extractMinQPrice(part.price_tiers)
   const checkedAt = Math.floor(Date.now() / 1000)
 
   try {

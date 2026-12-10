@@ -1,3 +1,5 @@
+import { extractMinQPrice } from "../../lib/util/extract-min-quantity-price"
+
 export const EXACT_STOCK_MAX_AGE = 6 * 3600
 const EXACT_PRICE_MAX_AGE = 24 * 3600
 
@@ -162,7 +164,9 @@ export async function fetchExactStock(
       Number.isFinite(row.initialPrice) &&
       row.initialPrice >= 0
         ? row.initialPrice
-        : null,
+        : priceTiers
+          ? extractMinQPrice(priceTiers)
+          : null,
   }
 }
 
