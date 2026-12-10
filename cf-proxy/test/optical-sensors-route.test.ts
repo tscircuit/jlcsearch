@@ -86,9 +86,9 @@ describe("Optical Sensors route", () => {
       expect(partsQueries).toHaveLength(2)
       for (const query of partsQueries) {
         expect(query.sql).toContain(
-          'WHERE "package" = ? AND "sensor_type" = ? AND "in_stock" = ? AND "is_basic" = ? AND "is_preferred" = ?',
+          'WHERE REPLACE(REPLACE(LOWER("package"), \'-\', \'\'), \'_\', \'\') = ? AND "sensor_type" = ? AND "in_stock" = ? AND "is_basic" = ? AND "is_preferred" = ?',
         )
-        expect(query.parameters).toEqual(["DIP-16", "Optical Motion", 0, 0, 1])
+        expect(query.parameters).toEqual(["dip16", "Optical Motion", 0, 0, 1])
       }
     } finally {
       await self.flushWaitUntil()

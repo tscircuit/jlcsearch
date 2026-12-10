@@ -1,4 +1,5 @@
 import { describe, expect, it as vitestIt } from "vitest"
+import { normalizePackageFilterValue } from "../src/handlers"
 import { BASE_URL, fetchJson } from "./cloudflare-http"
 
 type FieldAlias = string | string[]
@@ -53,6 +54,12 @@ const stringEquals = (field: string): FilterCase => ({
     rows.find((row) => typeof row[field] === "string" && row[field]),
   serialize: (value) => String(value),
   assert: (row, value) => {
+    if (field === "package") {
+      expect(normalizePackageFilterValue(String(row[field] ?? ""))).toBe(
+        normalizePackageFilterValue(String(value ?? "")),
+      )
+      return
+    }
     expect(row[field]).toBe(value)
   },
 })

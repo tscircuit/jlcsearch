@@ -1,11 +1,11 @@
 import {
+  type CompiledQuery,
+  type DatabaseConnection,
   DummyDriver,
   Kysely,
   SqliteAdapter,
   SqliteIntrospector,
   SqliteQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
 } from "kysely"
 import { describe, expect, it } from "vitest"
 import { getD1Handler } from "../src/d1-routes"
@@ -190,10 +190,10 @@ describe("Linux-capable Processors route", () => {
         query.sql.startsWith('SELECT * FROM "linux_capable_processor"'),
       )
       expect(partsQuery?.sql).toBe(
-        'SELECT * FROM "linux_capable_processor" WHERE "package" = ? AND "manufacturer" = ? AND "chip_family" = ? AND "architecture" = ? AND "cpu_core" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
+        'SELECT * FROM "linux_capable_processor" WHERE REPLACE(REPLACE(LOWER("package"), \'-\', \'\'), \'_\', \'\') = ? AND "manufacturer" = ? AND "chip_family" = ? AND "architecture" = ? AND "cpu_core" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
       )
       expect(partsQuery?.parameters).toEqual([
-        "FCBGA-1088",
+        "fcbga1088",
         "Rockchip",
         "Rockchip RK3588",
         "ARM64",
