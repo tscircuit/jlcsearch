@@ -58,6 +58,7 @@ export const capacitorTableSpec: DerivedTableSpec<Capacitor> = {
       const rawVoltage =
         extra?.attributes?.["Rated Voltage"] ||
         extra?.attributes?.["Voltage Rated"] ||
+        extra?.attributes?.["Voltage Rating"] ||
         extra?.attributes?.["Voltage(AC)"]
 
       // Parse main specifications
