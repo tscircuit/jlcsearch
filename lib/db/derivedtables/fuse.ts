@@ -80,11 +80,18 @@ export const fuseTableSpec: DerivedTableSpec<Fuse> = {
         const voltageSource =
           attrs["Voltage Rating (DC)"] ||
           attrs["Voltage Rating  (AC)"] ||
+          attrs["Voltage Rating (AC)"] ||
           attrs["Operating Voltage (Max)"] ||
+          attrs["Voltage - Max"] ||
+          attrs["Voltage Rating"] ||
+          attrs["Rated Voltage"] ||
           textForParsing
-        const voltageMatch = String(voltageSource).match(/(\d+(?:\.\d+)?)\s*V/i)
+        const voltageMatch = String(voltageSource).match(
+          /(\d+(?:\.\d+)?)\s*(k?)V/i,
+        )
         if (voltageMatch) {
-          voltage_rating = parseFloat(voltageMatch[1])
+          voltage_rating =
+            parseFloat(voltageMatch[1]) * (voltageMatch[2] ? 1000 : 1)
         }
 
         // Extract response time from attributes or description
