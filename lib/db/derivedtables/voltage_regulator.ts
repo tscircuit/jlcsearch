@@ -3,6 +3,15 @@ import type { DerivedTableSpec } from "./types"
 import { extractMinQPrice } from "lib/util/extract-min-quantity-price"
 import { BaseComponent } from "./component-base"
 
+// Divisor that converts a value with this SI prefix to the base unit
+const siPrefixDivisor: Record<string, number> = {
+  "": 1,
+  m: 1e3,
+  u: 1e6,
+  µ: 1e6,
+  n: 1e9,
+}
+
 export interface VoltageRegulator extends BaseComponent {
   package: string
   output_type: "fixed" | "adjustable" | "unknown"
@@ -102,19 +111,25 @@ export const voltageRegulatorTableSpec: DerivedTableSpec<VoltageRegulator> = {
 
       // Parse dropout voltage
       let dropoutVoltage = null
-      const rawDropout = attrs["Dropout Voltage"]
+      const rawDropout = attrs["Dropout Voltage"] || attrs["Voltage Dropout"]
       if (rawDropout) {
-        const match = rawDropout.match(/([\d.]+)V/)
-        if (match) dropoutVoltage = parseFloat(match[1])
+        const match = rawDropout.match(/([\d.]+)([muµ]?)V/)
+        if (match)
+          dropoutVoltage = parseFloat(match[1]) / siPrefixDivisor[match[2]]!
       }
 
       // Parse input voltage range
       let inputVoltageMin = null
       let inputVoltageMax = null
-      const maxInputVoltage = attrs["Maximum Input Voltage"]
+      const maxInputVoltage =
+        attrs["Maximum Input Voltage"] || attrs["Voltage - Supply"]
       if (maxInputVoltage) {
+        const rangeMatch = maxInputVoltage.match(/([\d.]+)V~([\d.]+)V/)
         const match = maxInputVoltage.match(/([\d.]+)V/)
-        if (match) {
+        if (rangeMatch) {
+          inputVoltageMin = parseFloat(rangeMatch[1])
+          inputVoltageMax = parseFloat(rangeMatch[2])
+        } else if (match) {
           inputVoltageMax = parseFloat(match[1])
           // Estimate min input as dropout + output for LDOs
           if (dropoutVoltage && voltageMin) {
@@ -137,10 +152,14 @@ export const voltageRegulatorTableSpec: DerivedTableSpec<VoltageRegulator> = {
 
       // Parse quiescent current
       let quiescentCurrent = null
-      const rawQuiescent = attrs["Quiescent Current (Ground Current)"]
+      const rawQuiescent =
+        attrs["Quiescent Current (Ground Current)"] ||
+        attrs["Quiescent Current"] ||
+        attrs["standby current"]
       if (rawQuiescent) {
-        const parsed = parseAndConvertSiUnit(rawQuiescent).value
-        if (parsed) quiescentCurrent = parsed as number
+        const match = rawQuiescent.match(/([\d.]+)([numµ]?)A/)
+        if (match)
+          quiescentCurrent = parseFloat(match[1]) / siPrefixDivisor[match[2]]!
       }
 
       // Parse power supply rejection ratio
@@ -153,10 +172,12 @@ export const voltageRegulatorTableSpec: DerivedTableSpec<VoltageRegulator> = {
 
       // Parse output noise
       let outputNoise = null
-      const rawNoise = attrs["Output Noise"]
+      const rawNoise = attrs["Output Noise"] || attrs["Noise"]
       if (rawNoise) {
-        const parsed = parseAndConvertSiUnit(rawNoise).value
-        if (parsed) outputNoise = (parsed as number) * 1e6 // Convert to μVrms
+        const match = rawNoise.match(/([\d.]+)([muµ]?)V/)
+        if (match)
+          outputNoise =
+            parseFloat(match[1]) * (1e6 / siPrefixDivisor[match[2]]!) // Convert to μVrms
       }
 
       // Determine regulator characteristics
