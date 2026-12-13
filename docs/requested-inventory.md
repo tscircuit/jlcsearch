@@ -6,8 +6,20 @@ inventory workflow refreshes recently requested parts in a separate job from
 the category crawl, using JLCPCB's exact part-number website lookup. Requests remain active
 for 30 days. No per-project allowlist is needed.
 
-The refresh processes the oldest attempts first (up to 300 IDs and about ten
-minutes per run). It batches D1 updates without a shared staging table and uses its own concurrency
+The refresh processes up to 300 IDs per run (about ten minutes at a 500 ms
+lookup pause). It skips parts verified within the last six hours unless they
+were explicitly requeued, and prioritizes the queue in tiers: explicit requeues
+(`REQUESTED_PARTS_FILE` audits and previously verified parts reset to
+`attempted_at = 0`) run first; next, up to 200 slots are reserved for actively
+re-requested stale verified parts (`requested_at > MAX(attempted_at, verified_at)`)
+and up to 100 slots for never-attempted IDs (most recently requested first),
+with healthy active parts (oldest verification first) running ahead of the
+new-ID quota, failed-then-re-requested parts retrying round-robin (oldest
+attempt first) right after it, and unused slots from either bucket spilling
+over to the other; any remaining capacity refreshes idle verified parts (not
+re-requested since their last verification, oldest first) before retrying
+un-re-requested failed lookups.
+It batches D1 updates without a shared staging table and uses its own concurrency
 group so catalog imports and long category crawls cannot block it. Failed lookups retain their previous verification
 time, record an error, and fail the workflow after processing the other parts.
 A validated empty supplier search is recorded as unknown and does not fail the
