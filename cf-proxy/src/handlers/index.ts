@@ -1,5 +1,6 @@
 import { Kysely, sql, type RawBuilder } from "kysely"
 import type { DB } from "../db/types"
+import { getPackageAliases } from "./package-aliases"
 
 export type QueryParams = Record<string, string>
 
@@ -115,7 +116,12 @@ export async function queryTable(
 
     if (type === "string") {
       if (operator === "=") {
-        conditions.push(sql`${column} = ${value}`)
+        const aliases = field === "package" && getPackageAliases(value)
+        conditions.push(
+          aliases
+            ? sql`${column} COLLATE NOCASE IN (${sql.join(aliases)})`
+            : sql`${column} = ${value}`,
+        )
       } else if (operator === ">=") {
         conditions.push(sql`${column} >= ${value}`)
       } else if (operator === "<=") {
