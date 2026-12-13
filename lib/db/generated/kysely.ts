@@ -172,6 +172,8 @@ export interface BjtTransistor {
   current_gain: number | null;
   description: string | null;
   in_stock: number | null;
+  is_basic: number | null;
+  is_preferred: number | null;
   lcsc: Generated<number | null>;
   mfr: string | null;
   package: string | null;
@@ -179,6 +181,7 @@ export interface BjtTransistor {
   price1: number | null;
   stock: number | null;
   temperature_range: string | null;
+  transistor_type: string | null;
   transition_frequency: number | null;
 }
 
@@ -846,11 +849,14 @@ export interface Microcontroller {
 
 export interface Mosfet {
   attributes: string | null;
+  channel_type: string | null;
   continuous_drain_current: number | null;
   description: string | null;
   drain_source_voltage: number | null;
   gate_threshold_voltage: number | null;
   in_stock: number | null;
+  is_basic: number | null;
+  is_preferred: number | null;
   lcsc: Generated<number | null>;
   mfr: string | null;
   mounting_style: string | null;
