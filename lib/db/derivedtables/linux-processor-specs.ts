@@ -104,11 +104,14 @@ export const matchesProcessorSpec = (
   mfr: string,
 ) =>
   rule.family === family &&
-  rule.parts.some((pattern) =>
-    new RegExp(`^${pattern.replaceAll("*", ".*").replaceAll("?", ".")}$`).test(
-      mfr.trim().toUpperCase(),
-    ),
-  )
+  rule.parts.some((pattern) => {
+    const regexSource = pattern
+      .toUpperCase()
+      .replace(/[.+^$(){}|\\]/g, "\\$&")
+      .replaceAll("*", ".*")
+      .replaceAll("?", ".")
+    return new RegExp(`^${regexSource}$`).test(mfr.trim().toUpperCase())
+  })
 
 export const parseProcessorSpeed = (value: unknown): number | null => {
   if (typeof value !== "string") return null

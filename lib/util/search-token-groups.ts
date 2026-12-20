@@ -44,10 +44,13 @@ export const buildSearchTokenGroups = (term: string): SearchTokenGroup[] => {
     tokens.some((token) => barrelJackWords.has(token))
 
   if (!hasBarrelJack) {
-    return tokens.map((token) => [token])
+    return uniqueGroups(tokens.map((token) => [token]))
   }
 
-  const remainingTokens = tokens.filter(
+  // Strip decimal/integer voltage qualifiers before tokenizing so decimals like
+  // "3.3v" don't leave behind an orphaned "3" token after "." splitting.
+  const withoutVoltages = term.replace(/\b\d+(?:\.\d+)?\s*v(?:olts?)?\b/gi, " ")
+  const remainingTokens = tokenizeSearchTerm(withoutVoltages).filter(
     (token) =>
       token !== "barrel" &&
       !barrelJackWords.has(token) &&

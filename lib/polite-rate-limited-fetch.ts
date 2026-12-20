@@ -56,6 +56,16 @@ export class PoliteRateLimitedFetch {
   private reservationQueue: Promise<void> = Promise.resolve()
 
   constructor(private readonly options: PoliteRateLimitedFetchOptions) {
+    if (
+      !Number.isFinite(options.requestsPerSecond) ||
+      options.requestsPerSecond <= 0 ||
+      !Number.isFinite(options.cooldownRequestsPerSecond) ||
+      options.cooldownRequestsPerSecond <= 0
+    ) {
+      throw new RangeError(
+        "PoliteRateLimitedFetch requires positive finite request rates",
+      )
+    }
     this.currentIntervalMs = 1_000 / options.requestsPerSecond
   }
 
@@ -69,6 +79,9 @@ export class PoliteRateLimitedFetch {
     await previousReservation
     try {
       while (true) {
+        if (this.options.signal.aborted) {
+          throw this.options.signal.reason
+        }
         const now = Date.now()
         const readyAt = Math.max(now, this.blockedUntil, this.nextRequestAt)
         if (readyAt >= this.options.deadline) {
@@ -101,12 +114,17 @@ export class PoliteRateLimitedFetch {
     try {
       const response = await this.options.fetch(input, init)
       if (response.status === 403) {
-        const cooldownUntil = Date.now() + this.options.cooldownMs
+        const cooldownMs =
+          Number.isFinite(this.options.cooldownMs) &&
+          this.options.cooldownMs > 0
+            ? this.options.cooldownMs
+            : 0
+        const cooldownUntil = Date.now() + cooldownMs
         this.blockedUntil = Math.max(this.blockedUntil, cooldownUntil)
         this.currentIntervalMs = 1_000 / this.options.cooldownRequestsPerSecond
         this.options.metrics.cooldownCount += 1
         this.options.onCooldown?.(
-          this.options.cooldownMs,
+          cooldownMs,
           this.options.cooldownRequestsPerSecond,
         )
       }

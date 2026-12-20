@@ -44,9 +44,17 @@ export function createStockCleanupQuery({
           response.status === 408 ||
           response.status === 429 ||
           response.status >= 500
-        const body: any = await response.json()
+        let body: any = null
+        try {
+          body = await response.json()
+        } catch {
+          // Non-JSON responses (e.g. HTML 502/503 gateway errors) fall through
+          // to the structured error below while keeping retryability intact.
+        }
         if (
           response.ok &&
+          body &&
+          typeof body === "object" &&
           body.success === true &&
           Array.isArray(body.result) &&
           body.result.length > 0 &&
@@ -57,8 +65,8 @@ export function createStockCleanupQuery({
           return body.result.flatMap((r: any) => r.results)
         }
         const errors = [
-          ...(Array.isArray(body.errors) ? body.errors : []),
-          ...(Array.isArray(body.result)
+          ...(Array.isArray(body?.errors) ? body.errors : []),
+          ...(Array.isArray(body?.result)
             ? body.result.filter((r: any) => r?.success !== true)
             : []),
         ]
