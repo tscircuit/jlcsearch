@@ -29,7 +29,11 @@ export const createFootprinterStringRow = (
   lcsc: number,
   candidate: FootprinterCandidate | null | undefined,
 ): FootprinterStringRow => {
-  const copperIou = candidate?.copperIntersectionOverUnion ?? null
+  const rawCopperIou = candidate?.copperIntersectionOverUnion
+  const copperIou =
+    typeof rawCopperIou === "number" && Number.isFinite(rawCopperIou)
+      ? rawCopperIou
+      : null
 
   return {
     lcsc,
@@ -51,10 +55,16 @@ export const buildFootprinterStringUpsert = (
   }
 
   const values = rows
-    .map(
-      (row) =>
-        `(${row.lcsc}, ${row.footprinterString === null ? "NULL" : sqlString(row.footprinterString)}, ${row.copperIou ?? "NULL"}, CURRENT_TIMESTAMP)`,
-    )
+    .map((row) => {
+      if (!Number.isSafeInteger(row.lcsc) || row.lcsc <= 0) {
+        throw new Error(`Invalid LCSC number: ${row.lcsc}`)
+      }
+      const copperIouSql =
+        row.copperIou !== null && Number.isFinite(row.copperIou)
+          ? row.copperIou
+          : "NULL"
+      return `(${row.lcsc}, ${row.footprinterString === null ? "NULL" : sqlString(row.footprinterString)}, ${copperIouSql}, CURRENT_TIMESTAMP)`
+    })
     .join(",\n  ")
 
   return `INSERT INTO footprinter_strings (

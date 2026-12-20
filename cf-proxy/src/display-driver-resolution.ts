@@ -92,7 +92,7 @@ export const getDisplayDriverMaxResolution = ({
       width: Number(match[1]),
       height: Number(match[2]),
     }),
-  )
+  ).filter(({ width, height }) => width > 0 && height > 0)
   const largestDescriptionResolution = getLargestResolution(
     descriptionResolutions,
   )

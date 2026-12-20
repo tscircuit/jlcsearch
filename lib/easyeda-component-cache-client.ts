@@ -28,8 +28,16 @@ interface FetchEasyEdaComponentFromCacheOptions {
 
 const readResponseBody = async (
   response: Response,
-): Promise<CacheResponseBody> =>
-  response.json().catch(() => ({})) as Promise<CacheResponseBody>
+): Promise<CacheResponseBody> => {
+  try {
+    const parsed: unknown = await response.json()
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as CacheResponseBody)
+      : {}
+  } catch {
+    return {}
+  }
+}
 
 const getResponseError = (response: Response, body: CacheResponseBody): Error =>
   new Error(
@@ -56,7 +64,7 @@ export async function fetchEasyEdaComponentFromCache(
   lcsc: string,
   options: FetchEasyEdaComponentFromCacheOptions,
 ): Promise<unknown> {
-  const origin = options.cacheOrigin.replace(/\/$/, "")
+  const origin = options.cacheOrigin.replace(/\/+$/, "")
   const componentUrl = `${origin}/api/easyeda_components/${lcsc}`
   const probeResponse = await options.cacheProbeFetch(
     `${componentUrl}?cache_only=true`,
@@ -65,8 +73,9 @@ export async function fetchEasyEdaComponentFromCache(
   const probeBody = await readResponseBody(probeResponse)
 
   if (probeResponse.ok) {
+    const easyedaJson = getEasyEdaJson(probeResponse, probeBody)
     options.metrics.cacheHits += 1
-    return getEasyEdaJson(probeResponse, probeBody)
+    return easyedaJson
   }
   if (probeBody.error?.error_code === "component_not_found") {
     options.metrics.negativeCacheHits += 1

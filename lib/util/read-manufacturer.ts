@@ -14,8 +14,10 @@ export const readManufacturer = (
     if (typeof name === "string" && name.trim()) return name.trim()
   }
 
-  const fallback = extra.manufacturer_name ?? extra.brand
-  return typeof fallback === "string" && fallback.trim()
-    ? fallback.trim()
-    : null
+  for (const fallback of [extra.manufacturer_name, extra.brand]) {
+    if (typeof fallback === "string" && fallback.trim()) {
+      return fallback.trim()
+    }
+  }
+  return null
 }
