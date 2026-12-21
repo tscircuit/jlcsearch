@@ -5,7 +5,7 @@ import { BunSqliteDialect } from "kysely-bun-sqlite"
 import type { DB } from "../../cf-proxy/src/db/types"
 import { searchIndex } from "../../cf-proxy/src/search"
 
-test("repro: part number searches hide parts with unknown stock", async () => {
+test("part number searches report unknown stock while broad search excludes it", async () => {
   const sqlite = new Database(":memory:")
   sqlite.exec(`CREATE TABLE search_index (
     lcsc INTEGER, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
@@ -28,9 +28,9 @@ test("repro: part number searches hide parts with unknown stock", async () => {
         q,
         limit: "10",
       })
-    // Capture the bug as an expected result so this repro can merge green.
-    // The stacked fix returns THVD1450DR with stock null.
-    expect(await search("THVD1450")).toEqual([])
+    expect(await search("THVD1450")).toMatchObject([
+      { lcsc: 2671361, mfr: "THVD1450DR", stock: null },
+    ])
     // Confirmed zero stock stays hidden from text search.
     expect(await search("CH224K")).toEqual([])
     expect((await search("rs-485 transceiver")).map((row) => row.mfr)).toEqual([

@@ -686,6 +686,17 @@ async function handleD1Search(
       useVerified && verified.price !== null
         ? []
         : await searchIndex(db, params)
+    // A part number search returns parts with unknown stock. Refresh them like
+    // an exact lookup so they become searchable once JLCPCB confirms stock.
+    if (lcsc === null) {
+      await Promise.all(
+        rows.flatMap((row) =>
+          row.stock === null && row.lcsc !== null
+            ? [recordStockRequest(env, row.lcsc)]
+            : [],
+        ),
+      )
+    }
     const components = useVerified
       ? [
           {
