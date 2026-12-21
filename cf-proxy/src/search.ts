@@ -175,8 +175,17 @@ export async function searchIndex(
   params: SearchQueryParams,
 ): Promise<SearchRow[]> {
   const { raw, limit, tokenGroups, match } = validateSearchQuery(params)
+  // A manufacturer part number search reports unknown stock instead of hiding
+  // the part it names. Confirmed zero stock stays hidden.
+  const partNumberPrefix = /\d/.test(raw) ? raw.toLowerCase() : null
   const conditions: RawBuilder<unknown>[] =
-    exactLcsc(params.q) !== null ? [] : [sql`search_index.stock > 0`]
+    exactLcsc(params.q) !== null
+      ? []
+      : partNumberPrefix
+        ? [
+            sql`(search_index.stock > 0 OR (search_index.stock IS NULL AND lower(substr(search_index.mfr, 1, ${partNumberPrefix.length})) = ${partNumberPrefix}))`,
+          ]
+        : [sql`search_index.stock > 0`]
   const textSearchConditions: RawBuilder<unknown>[] = []
 
   if (params.package) {
