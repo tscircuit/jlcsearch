@@ -20,6 +20,7 @@ on:
   pull_request:
     paths:
       - "scripts/crawl-live-stock.ts"
+      - "scripts/live-stock-policy.ts"
       - "tests/stock-refresh.test.ts"
       - "scripts/expire-unverified-stock.ts"
       - "scripts/stock-cleanup-query.ts"
@@ -77,7 +78,7 @@ jobs:
       - name: Apply live inventory migrations
         working-directory: cf-proxy
         run: bash scripts/retry-command.sh bunx wrangler d1 migrations apply jlcsearch --remote
-      - name: Refresh categories and expire old observations
+      - name: Refresh categories and mark stale observations
         run: bun scripts/crawl-live-stock.ts
       - name: Save coverage report
         if: always()

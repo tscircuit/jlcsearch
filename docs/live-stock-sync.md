@@ -21,9 +21,8 @@ at-risk parts and `truncatedCategories` for partial scans at the page limit.
 
 ## Stock precedence and expiration
 
-D1 keeps the latest verified quantity across imports. Zero means out of stock.
-Missing or expired stock is `NULL`. The default lifetime is 72 hours.
-Only verification updates `checked_at`.
+After 72 hours, D1 keeps the last verified quantity, including zero, until
+the next check. Only a new check changes `checked_at`. Missing stock stays `NULL`.
 
 Unverified archive stock has a seven-day grace period during rollout.
 This sets the deadline to 24 hours from now.
