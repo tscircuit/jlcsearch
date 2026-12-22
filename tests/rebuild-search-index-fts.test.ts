@@ -1,4 +1,4 @@
-import { createInventoryDatabase } from "./fixtures/live-stock"
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import {
   copyFileSync,
@@ -43,7 +43,7 @@ const fixture = () => {
     '#!/bin/sh\nprintf \'{"pause":"%s"}\\n\' "$1" >> "$TEST_EVENT_LOG"\n',
     { mode: 0o755 },
   )
-  const db = createInventoryDatabase(dbPath)
+  const db = new Database(dbPath)
   db.exec(`CREATE TABLE search_index (
     lcsc INTEGER, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
     price TEXT, price1 REAL, basic INTEGER, preferred INTEGER, category TEXT,

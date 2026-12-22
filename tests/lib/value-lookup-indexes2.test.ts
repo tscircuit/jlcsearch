@@ -1,4 +1,3 @@
-import { createInventoryDatabase } from "../fixtures/live-stock"
 import { expect, test } from "bun:test"
 import { getD1Handler } from "../../cf-proxy/src/d1-routes"
 import { setupDerivedTables } from "../../lib/db/derivedtables/setup-derived-tables"
@@ -9,7 +8,7 @@ import {
 } from "../fixtures/value-lookup-indexes"
 
 test("value lookups and footprint counts are answered from indexes", async () => {
-  const { sqlite, db, queries } = openDatabase(createInventoryDatabase())
+  const { sqlite, db, queries } = openDatabase()
   try {
     sqlite.exec(await catalogSchemaFromSyncScript())
     await setupDerivedTables({ db, populate: false, tableNames: VALUE_TABLES })
@@ -76,10 +75,8 @@ test("value lookups and footprint counts are answered from indexes", async () =>
       const lookup = await run(path, params)
       expect(Object.values(lookup.data)[0]).toMatchObject([{ lcsc }])
       expect(lookup.plans).toHaveLength(1)
-      expect(lookup.plans[0]).toMatch(
-        new RegExp(`SEARCH \\w+ USING INDEX ${index}\\b`),
-      )
-      expect(lookup.plans[0]).toContain("SEARCH live USING INTEGER PRIMARY KEY")
+      expect(lookup.plans[0]).toStartWith("SEARCH ")
+      expect(lookup.plans[0]).toContain(`USING INDEX ${index}`)
     }
   } finally {
     await db.destroy()

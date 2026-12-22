@@ -1,7 +1,6 @@
 import type { Kysely } from "kysely"
 import type { CacheService } from "./cache-service"
 import type { DB } from "./db/types"
-import { queryWithStockFreshness, stockFields } from "./stock-freshness"
 import {
   createDisplayDriverMaxResolutionResolver,
   getDisplayDriverMaxResolutionOptions,
@@ -143,7 +142,7 @@ const getMicrocontrollerListHandler = (
 
     const [packages, mcus] = await Promise.all([
       packageQuery.execute(),
-      queryWithStockFreshness(db, query),
+      query.execute(),
     ])
 
     return {
@@ -171,7 +170,7 @@ const getMicrocontrollerListHandler = (
           has_spi: Boolean(m.has_spi),
           has_can: Boolean(m.has_can),
           has_usb: Boolean(m.has_usb),
-          ...stockFields(m),
+          stock: m.stock ?? 0,
           price1: m.price1 ?? 0,
         })),
       },
@@ -214,7 +213,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .where("num_channels", "is not", null)
         .orderBy("num_channels")
         .execute(),
-      queryWithStockFreshness(db, query),
+      query.execute(),
     ])
 
     return {
@@ -242,7 +241,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
           has_i2c: Boolean(m.has_i2c),
           has_parallel_interface: Boolean(m.has_parallel_interface),
           channel_type: m.channel_type ?? "",
-          ...stockFields(m),
+          stock: m.stock ?? 0,
           price1: m.price1 ?? 0,
         })),
       },
@@ -292,7 +291,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .where("package", "is not", null)
         .orderBy("package")
         .execute(),
-      queryWithStockFreshness(db, query),
+      query.execute(),
     ])
 
     return {
@@ -312,7 +311,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
             package: m.package ?? "",
             microphone_type: m.subcategory ?? "",
             description: m.description ?? "",
-            ...stockFields(m),
+            stock: m.stock ?? 0,
             price1: extractSmallQuantityPrice(m.price),
           }))
           .filter((m) => m.lcsc !== 0 && m.package !== ""),
@@ -364,7 +363,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .where("stock", ">", 0)
         .where("subcategory", "=", LCD_DRIVER_SUBCATEGORY)
         .execute(),
-      queryWithStockFreshness(db, query),
+      query.execute(),
     ])
 
     const maxResolutionFilter =
@@ -393,7 +392,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
             description: driver.description ?? "",
             is_basic: Boolean(driver.basic),
             is_preferred: Boolean(driver.preferred),
-            ...stockFields(driver),
+            stock: driver.stock ?? 0,
             price1: extractSmallQuantityPrice(driver.price),
             attributes: extractAttributes(driver.extra),
           }))
@@ -447,7 +446,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .select(["mfr", "description", "extra"])
         .where("stock", ">", 0)
         .execute(),
-      queryWithStockFreshness(db, query),
+      query.execute(),
     ])
 
     const maxResolutionFilter =
@@ -481,7 +480,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
             description: driver.description ?? "",
             is_basic: Boolean(driver.basic),
             is_preferred: Boolean(driver.preferred),
-            ...stockFields(driver),
+            stock: driver.stock ?? 0,
             price1: extractSmallQuantityPrice(driver.price),
             attributes: extractAttributes(driver.extra),
           }))

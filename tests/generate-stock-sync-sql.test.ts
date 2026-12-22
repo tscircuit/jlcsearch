@@ -1,5 +1,4 @@
 import { Database } from "bun:sqlite"
-import { createInventoryDatabase } from "./fixtures/live-stock"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmod,
@@ -365,13 +364,21 @@ describe("stock sync SQL generation", () => {
       INSERT INTO component_stock VALUES (221660, 0), (2, 20);
     `)
     source.close()
-    const target = createInventoryDatabase(targetPath)
+    const target = new Database(targetPath, { create: true })
     target.exec(`
       CREATE TABLE component_catalog (lcsc INTEGER PRIMARY KEY, stock INTEGER);
       CREATE TABLE search_index (lcsc INTEGER PRIMARY KEY, stock INTEGER);
       CREATE TABLE switch (lcsc INTEGER PRIMARY KEY, stock INTEGER, in_stock INTEGER);
       INSERT INTO switch VALUES (221660, 2184, 1), (2, 0, 0);
     `)
+    target.exec(
+      await Bun.file(
+        path.resolve(
+          import.meta.dir,
+          "../cf-proxy/migrations/0017_live_stock.sql",
+        ),
+      ).text(),
+    )
     target.close()
 
     const mockWrangler = path.join(directory, "wrangler.ts")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import worker from "../src/index"
-import { createInventoryTestEnv } from "./test-env"
+import { createLiveStockTables } from "./test-env"
 
 // Bun runs the SQLite query regressions; this suite needs workerd's D1 binding.
 // The Bun Test workflow also runs this file with the Cloudflare Vitest pool.
@@ -16,7 +16,8 @@ describe("search API contract against seeded D1", () => {
   ] as const)(
     "protects text search and preserves exact lookups with a %s FTS index",
     async (indexVersion) => {
-      const { env } = await createInventoryTestEnv()
+      const { env } = await import("cloudflare:test")
+      await createLiveStockTables(env.DB)
       await env.DB.prepare(`CREATE TABLE search_index (
         lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT,
         stock INTEGER, price TEXT, price1 REAL, basic INTEGER, preferred INTEGER,
@@ -28,6 +29,11 @@ describe("search API contract against seeded D1", () => {
           (100,12345,'STM32F401RCT6','LQFP-64','ARM microcontroller',50,2.5,0,1,'stm32f401rct6 arm microcontroller'),
           (200,42388007,'RK3576','FCCSP-698L(16.1x17.2)','Rockchip processor',487,22.5,0,0,'rockchip rk3576 processor'),
           (300,54321,'SMBJ6.5CA','DO-214AA','TVS diode',1000,0.1,1,0,'tvs diode smbj6.5ca')`).run()
+      await env.DB.prepare(`CREATE TABLE _jlcsearch_requested_parts (
+        lcsc INTEGER PRIMARY KEY, requested_at INTEGER NOT NULL,
+        attempted_at INTEGER DEFAULT 0, verified_at INTEGER,
+        component_json TEXT, last_error TEXT
+      )`).run()
       await env.DB.prepare(
         "CREATE VIRTUAL TABLE search_index_fts USING fts5(search_text, tokenize='trigram')",
       ).run()
@@ -122,8 +128,6 @@ describe("search API contract against seeded D1", () => {
           package: "LQFP-64",
           description: "ARM microcontroller",
           stock: 50,
-          is_stock_stale: false,
-          stock_checked_at: null,
           price: 2.5,
           is_basic: false,
           is_preferred: true,

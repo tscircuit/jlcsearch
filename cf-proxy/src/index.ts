@@ -25,7 +25,6 @@ import {
   requestStock,
 } from "./requested-stock"
 import { normalizeSearchCacheUrl } from "./search-cache"
-import { stockFields } from "./stock-freshness"
 
 export interface Env {
   CACHE_KV: KVNamespace
@@ -432,14 +431,13 @@ async function handleCachedD1Response(
   cacheUrl: URL,
   origin: string | null,
   ctx: ExecutionContext,
-  sharedCache: CacheService,
+  cache: CacheService,
   producer: () => Promise<Response>,
   options: {
     cacheBust?: boolean
     legacyCacheUrl?: URL
   } = {},
 ): Promise<Response> {
-  const cache = await sharedCache.forResponse(cacheUrl)
   let cacheResult = await cache.get(cacheUrl)
   // Reuse pre-normalization entries during rollout. Refreshes write the new key;
   // reading an old entry preserves its age and the existing freshness limits.
@@ -540,9 +538,7 @@ async function tryD1Route(
     const lcsc = exactLcsc(query)
     if (lcsc !== null) {
       if (request.method === "POST") {
-        const failure = await refreshPartPrice(env.DB, lcsc, request, () =>
-          cache.invalidateStock(),
-        )
+        const failure = await refreshPartPrice(env.DB, lcsc, request)
         if (failure) return failure
       } else {
         // Record exact demand even when an older empty response was cached.
@@ -707,7 +703,7 @@ async function handleD1Search(
           is_basic: Boolean(row.basic),
           is_preferred: Boolean(row.preferred),
           description: row.description ?? "",
-          ...stockFields(verified ?? row),
+          stock: verified ? verified.stock : row.stock,
           price:
             verified?.price ??
             row.price1 ??
@@ -851,6 +847,9 @@ async function handleD1ComponentsList(
         : verified
     // Preserve catalog classification and prefer verified website price tiers.
     if (verified) {
+      for (const row of rows) {
+        row.stock = verified.stock
+      }
       if (
         !rows.length &&
         !params.package &&
@@ -875,7 +874,7 @@ async function handleD1ComponentsList(
         mfr: row.mfr ?? "",
         package: row.package ?? "",
         description: row.description ?? "",
-        ...stockFields(verified ?? row),
+        stock: row.stock,
         price: websitePrice?.price_tiers ?? row.price ?? "",
         ...(websitePrice?.price_tiers
           ? {

@@ -43,16 +43,7 @@ describe("table filter options", () => {
     const response = await self.fetch(`https://example.com${path}`, init)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
-      resistors: [
-        {
-          lcsc: 1,
-          mfr: "Test part",
-          package: "0402",
-          stock: 10,
-          is_stock_stale: false,
-          stock_checked_at: null,
-        },
-      ],
+      resistors: [{ lcsc: 1, mfr: "Test part", package: "0402", stock: 10 }],
     })
     expect(filterQueries).toHaveLength(0)
   })

@@ -1,13 +1,34 @@
 # BOM inventory freshness
 
-Exact searches such as `/api/search?q=C7519` bypass the cache and enroll parts
-for 30 days, including misses. Each hourly run checks up to 300 parts, oldest
-attempts first. After six hours, exact lookups prefer a newer live check.
+Exact numeric or C-prefixed `/api/search?q=C7519` requests enroll that part in
+`_jlcsearch_requested_parts`. This includes empty searches. The hourly live
+inventory workflow refreshes recently requested parts in a separate job from
+the category crawl, using JLCPCB's exact part-number website lookup. Requests remain active
+for 30 days. No per-project allowlist is needed.
 
-Stock results always include `is_stock_stale` and `stock_checked_at` (UTC or
-`null` without a matching check). Zero means sold out. A confirmed absence
-clears stock to `null`. Timeouts keep the last count and check time.
-Broad search includes only positive counts, including stale ones.
+The refresh processes the oldest attempts first (up to 300 IDs and about ten
+minutes per run). It batches D1 updates without a shared staging table and uses its own concurrency
+group so catalog imports and long category crawls cannot block it. Failed lookups retain their previous verification
+time, record an error, and fail the workflow after processing the other parts.
+A validated empty supplier search is recorded as unknown and does not fail the
+whole run; it never becomes zero stock. The workflow uploads its per-part report
+for inspection. Monitor failures and
+backlog as demand grows; the bounded queue is not a guarantee of hourly coverage
+under an unlimited request rate.
+
+Verified exact results survive nightly catalog replacements, including metadata
+for parts absent from the upstream snapshot. Stock also updates every existing
+category table through the normal stock-sync policy. Exact API responses bypass
+cached empty results and preserve `stock: null` for unknown data and `stock: 0`
+for a confirmed zero. After six hours, exact lookups prefer a newer live
+check and otherwise keep the last verified count.
+Broad text searches continue filtering for positive stock.
+
+A first lookup enrolls a new part; it does not synchronously call JLCPCB. Until
+the next successful scheduled refresh it returns existing catalog stock, or an
+empty result if no metadata exists. The availability caller must distinguish
+unknown stock from confirmed zero. Existing saved circuit warnings require a
+rebuild after the inventory data is corrected.
 
 ## Staff price refresh
 
@@ -21,8 +42,8 @@ tsci quote estimate board.circuit.tsx --quantity 30 --assembled 30 --refresh-pri
 The CLI uses the session from `tsci auth login` or `TSCIRCUIT_TOKEN` to send
 `POST /components/list.json?search=C2060769&refresh_price=true` for the selected part.
 Other BOM parts use ordinary jlcsearch lookups.
-The API returns verified quantity tiers and `price_checked_at`. Without valid
-tiers, it updates verified stock, preserves the saved price and returns an error.
+The API returns verified quantity tiers and `price_checked_at`.
+A supplier lookup without valid tiers returns an error and preserves the saved price.
 
 ## Deploy and audit a BOM
 

@@ -45,25 +45,6 @@ describe("normalizeUrl", () => {
 })
 
 describe("generateCacheKey", () => {
-  it.each([
-    "/api/search?q=sensor",
-    "/components/list?__format=json",
-    "/accelerometers/list?__format=json",
-  ])(
-    "does not reuse cached stock responses missing freshness fields at %s",
-    async (path) => {
-      const url = new URL(path, "https://example.com")
-      const legacy = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(normalizeUrl(url)),
-      )
-      const key = Array.from(new Uint8Array(legacy), (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("")
-      expect(await generateCacheKey(url)).not.toBe(key)
-    },
-  )
-
   it("generates a consistent hash for the same URL", async () => {
     const url = new URL("https://example.com/api/test?param=value")
     const key1 = await generateCacheKey(url)

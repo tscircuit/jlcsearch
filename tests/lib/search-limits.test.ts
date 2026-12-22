@@ -1,4 +1,4 @@
-import { createInventoryDatabase } from "../fixtures/live-stock"
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Kysely } from "kysely"
 import { BunSqliteDialect } from "kysely-bun-sqlite"
@@ -6,7 +6,7 @@ import type { DB } from "../../cf-proxy/src/db/types"
 import { InvalidSearchQueryError, searchIndex } from "../../cf-proxy/src/search"
 
 const fixture = () => {
-  const sqlite = createInventoryDatabase()
+  const sqlite = new Database(":memory:")
   sqlite.exec(`CREATE TABLE search_index (
     lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
     price TEXT, price1 REAL, basic INTEGER, preferred INTEGER, category TEXT,

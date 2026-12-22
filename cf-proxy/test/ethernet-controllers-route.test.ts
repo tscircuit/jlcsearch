@@ -26,7 +26,7 @@ describe("Ethernet Controllers route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.includes('SELECT * FROM "ethernet_controller"')) {
+            if (sql.startsWith('SELECT * FROM "ethernet_controller"')) {
               partsQueries.push({ sql, parameters })
             }
             return {
@@ -70,8 +70,6 @@ describe("Ethernet Controllers route", () => {
           {
             ...ethernetController,
             in_stock: true,
-            is_stock_stale: false,
-            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

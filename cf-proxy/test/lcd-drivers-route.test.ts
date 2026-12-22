@@ -114,8 +114,6 @@ describe("LCD driver route", () => {
               is_basic: false,
               is_preferred: true,
               stock: 18416,
-              is_stock_stale: false,
-              stock_checked_at: null,
               price1: 0.464285714,
               attributes:
                 '{"Display Configurations":"32x4 bit","Interface":"Serial"}',

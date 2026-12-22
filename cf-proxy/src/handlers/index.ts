@@ -1,6 +1,5 @@
 import { Kysely, sql, type RawBuilder } from "kysely"
 import type { DB } from "../db/types"
-import { queryWithStockFreshness } from "../stock-freshness"
 
 export type QueryParams = Record<string, string>
 
@@ -207,15 +206,19 @@ export async function queryTable(
     config.targetSort && Number.isFinite(targetSortValue)
       ? sql`${sql.id(config.targetSort.field)} IS NULL ASC, ABS(${sql.id(config.targetSort.field)} - ${targetSortValue}) ASC, stock DESC`
       : sql`stock DESC`
-  const where = conditions.length
-    ? sql` WHERE ${sql.join(conditions, sql` AND `)}`
-    : sql``
-  const query = sql<
-    Record<string, unknown>
-  >`SELECT * FROM ${table}${where} ORDER BY ${orderBy} LIMIT 100`
-  const rows = await queryWithStockFreshness(db, query)
-  return rows.map((row) => {
-    // A missing quantity cannot establish whether the part is in stock.
+  let query: RawBuilder<unknown>
+
+  if (conditions.length === 0) {
+    query = sql`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT 100`
+  } else {
+    // Join conditions with AND
+    const whereClause = sql.join(conditions, sql` AND `)
+    query = sql`SELECT * FROM ${table} WHERE ${whereClause} ORDER BY ${orderBy} LIMIT 100`
+  }
+
+  const result = await query.execute(db)
+  return (result.rows as Array<Record<string, unknown>>).map((row) => {
+    // Stock expiry clears the quantity and resets in_stock to zero.
     if (config.preserveUnknownStock && row.stock === null) row.in_stock = null
     return normalizeJsonRow(row)
   })

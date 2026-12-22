@@ -71,8 +71,6 @@ describe("Buzzers route", () => {
             {
               ...part,
               in_stock: true,
-              is_stock_stale: false,
-              stock_checked_at: null,
               is_basic: false,
               is_preferred: true,
             },
@@ -84,9 +82,9 @@ describe("Buzzers route", () => {
       })
 
       const partsQuery = compiledQueries.find((query) =>
-        query.sql.includes('SELECT * FROM "buzzer"'),
+        query.sql.startsWith('SELECT * FROM "buzzer"'),
       )
-      expect(partsQuery?.sql).toContain(
+      expect(partsQuery?.sql).toBe(
         'SELECT * FROM "buzzer" WHERE "package" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
       )
       expect(partsQuery?.parameters).toEqual(["SMD", 0, 1])
@@ -94,9 +92,9 @@ describe("Buzzers route", () => {
       compiledQueries.length = 0
       await handler!(db, { package: "All" })
       const unfilteredQuery = compiledQueries.find((query) =>
-        query.sql.includes('SELECT * FROM "buzzer"'),
+        query.sql.startsWith('SELECT * FROM "buzzer"'),
       )
-      expect(unfilteredQuery?.sql).toContain(
+      expect(unfilteredQuery?.sql).toBe(
         'SELECT * FROM "buzzer" ORDER BY stock DESC LIMIT 100',
       )
       expect(unfilteredQuery?.parameters).toEqual([])
@@ -117,7 +115,7 @@ describe("Buzzers route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.includes('SELECT * FROM "buzzer"')) {
+            if (sql.startsWith('SELECT * FROM "buzzer"')) {
               partsQueries.push({ sql, parameters })
             }
             return {
@@ -155,8 +153,6 @@ describe("Buzzers route", () => {
           {
             ...part,
             in_stock: true,
-            is_stock_stale: false,
-            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

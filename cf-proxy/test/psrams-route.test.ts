@@ -33,7 +33,7 @@ describe("PSRAM route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.includes('SELECT * FROM "psram"')) {
+            if (sql.startsWith('SELECT * FROM "psram"')) {
               partsQueries.push({ sql, parameters })
             }
             return {
@@ -78,8 +78,6 @@ describe("PSRAM route", () => {
           {
             ...psram,
             in_stock: true,
-            is_stock_stale: false,
-            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

@@ -1,11 +1,11 @@
-import { createInventoryDatabase } from "../fixtures/live-stock"
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Kysely } from "kysely"
 import { BunSqliteDialect } from "kysely-bun-sqlite"
 import { getD1Handler } from "../../cf-proxy/src/d1-routes"
 
 test("photo diode wavelength filter matches detection ranges", async () => {
-  const database = createInventoryDatabase()
+  const database = new Database(":memory:")
   database.exec(`
     CREATE TABLE photo_diode (
       lcsc INTEGER PRIMARY KEY,

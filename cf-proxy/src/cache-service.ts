@@ -9,11 +9,7 @@ import {
   isUsableOnError,
   isUsableStale,
 } from "./cache-entry"
-import {
-  generateCacheKey,
-  isStockResponse,
-  STOCK_CACHE_GENERATION_KEY,
-} from "./cache-key"
+import { generateCacheKey } from "./cache-key"
 import { getD1RefreshCoordinator, type D1RefreshResult } from "./d1-refresh"
 
 export type CacheResult =
@@ -27,39 +23,13 @@ export type CacheResult =
  * Service for caching responses in KV store.
  */
 export class CacheService {
-  constructor(
-    private kv: KVNamespace,
-    private generation?: string,
-  ) {}
-
-  // Pin the generation before the first lookup. An older in-flight producer
-  // can then only write to its own generation, even across a refresh.
-  async forResponse(url: URL) {
-    if (!isStockResponse(url)) return this
-    const generation = await this.kv.get(STOCK_CACHE_GENERATION_KEY)
-    return new CacheService(this.kv, generation ?? "")
-  }
-
-  async invalidateStock() {
-    // Two staff checks may finish inside KV's one-write-per-second window.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await this.kv.put(STOCK_CACHE_GENERATION_KEY, crypto.randomUUID())
-        return
-      } catch (error) {
-        if (attempt >= 2) throw error
-        await new Promise((resolve) =>
-          setTimeout(resolve, 1000 * (attempt + 1)),
-        )
-      }
-    }
-  }
+  constructor(private kv: KVNamespace) {}
 
   async refreshD1(
     url: URL,
     producer: () => Promise<Response>,
   ): Promise<D1RefreshResult> {
-    const key = await generateCacheKey(url, this.generation)
+    const key = await generateCacheKey(url)
     return getD1RefreshCoordinator(this.kv).run(key, async () => {
       const response = await producer()
       if (response.ok)
@@ -82,7 +52,7 @@ export class CacheService {
    * Gets a cached response, indicating whether it's fresh, stale, expired, or a miss.
    */
   async get(url: URL): Promise<CacheResult> {
-    const key = await generateCacheKey(url, this.generation)
+    const key = await generateCacheKey(url)
     const result = await this.kv.getWithMetadata<CacheMetadata>(key, "text")
 
     if (!result.value || !result.metadata) {
@@ -113,7 +83,7 @@ export class CacheService {
    * Stores a response in the cache.
    */
   async put(url: URL, response: Response): Promise<CacheEntry> {
-    const key = await generateCacheKey(url, this.generation)
+    const key = await generateCacheKey(url)
     const body = await response.text()
     const metadata = createMetadata(response)
 
@@ -129,7 +99,7 @@ export class CacheService {
    * Deletes a cached response if it exists.
    */
   async delete(url: URL): Promise<void> {
-    const key = await generateCacheKey(url, this.generation)
+    const key = await generateCacheKey(url)
     await this.kv.delete(key)
   }
 
@@ -148,11 +118,7 @@ export class CacheService {
     const headers = new Headers(entry.metadata.headers)
     headers.set(
       "cache-control",
-      options.noStore
-        ? "no-store"
-        : this.generation !== undefined
-          ? "no-cache"
-          : CACHE_CONTROL_HEADER_VALUE,
+      options.noStore ? "no-store" : CACHE_CONTROL_HEADER_VALUE,
     )
     headers.set("x-cache", cacheStatus)
     headers.set("x-cached-at", entry.metadata.cachedAt)

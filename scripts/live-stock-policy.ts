@@ -24,10 +24,7 @@ export const effectiveStockSql = (lcsc: string, fallback: string) => `CASE
   WHEN unixepoch() < (SELECT grace_until FROM _jlcsearch_stock_policy WHERE id = 1)
   THEN ${fallback} ELSE NULL END`
 
-export const liveObservationUpsertSql = (
-  rows: LiveStockRow[],
-  { replaceOnTie = true } = {},
-) => {
+export const liveObservationUpsertSql = (rows: LiveStockRow[]) => {
   const dated = rows.filter((row) => row.stock_checked_at != null)
   if (!dated.length) return ""
   for (const row of dated) {
@@ -56,7 +53,7 @@ export const liveObservationUpsertSql = (
       subcategory = COALESCE(excluded.subcategory, _jlcsearch_live_stock.subcategory),
       seen_cycle = COALESCE(excluded.seen_cycle, _jlcsearch_live_stock.seen_cycle),
       expired = 0
-    WHERE excluded.checked_at ${replaceOnTie ? ">=" : ">"} _jlcsearch_live_stock.checked_at;`
+    WHERE excluded.checked_at >= _jlcsearch_live_stock.checked_at;`
     if (Buffer.byteLength(statement) > 90_000)
       throw new Error("Live stock statement exceeds D1 size limit")
     statements.push(statement)

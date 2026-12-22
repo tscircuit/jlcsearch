@@ -1,13 +1,13 @@
 import { expect, it, vi } from "vitest"
 import { generateCacheKey } from "../src/cache-key"
 import { getD1RefreshCoordinator } from "../src/d1-refresh"
-import { createInventoryTestEnv, createSelf, createTestEnv } from "./test-env"
+import { createLiveStockTables, createSelf, createTestEnv } from "./test-env"
 
 // Exercise real FTS/LIKE results as well as cache hits in the Worker runtime.
 const workerTest = "Bun" in globalThis ? it.skip : it
 
 const fixture = async () => {
-  const { env: runtime } = await createInventoryTestEnv()
+  const { env: runtime } = await import("cloudflare:test")
   const schema = `CREATE TABLE search_index (
     lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
     price TEXT, price1 REAL, basic INTEGER, preferred INTEGER, category TEXT,
@@ -16,6 +16,9 @@ const fixture = async () => {
   CREATE TABLE search_index_fts_meta(key TEXT PRIMARY KEY, value TEXT);
   INSERT INTO search_index_fts_meta VALUES ('ready_lcsc','1');
   CREATE VIRTUAL TABLE search_index_fts USING fts5(search_text, tokenize='trigram');
+  CREATE TABLE _jlcsearch_requested_parts (
+    lcsc INTEGER PRIMARY KEY, requested_at INTEGER, verified_at INTEGER, component_json TEXT
+  );
   INSERT INTO search_index(lcsc,mfr,package,description,stock,price,price1,basic,preferred,subcategory,search_text)
   VALUES
     (1,'R1','0805','Resistor',100,'1-:0.1',0.1,1,0,'Chip Resistors','resistor 0805'),
@@ -26,6 +29,7 @@ const fixture = async () => {
   INSERT INTO search_index_fts(rowid,search_text) SELECT lcsc,search_text FROM search_index;`
   for (const sql of schema.split(";").filter((sql) => sql.trim()))
     await runtime.DB.prepare(sql).run()
+  await createLiveStockTables(runtime.DB)
   const queries: string[] = []
   const env = createTestEnv()
   env.USE_D1 = "true"

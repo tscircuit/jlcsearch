@@ -1,4 +1,4 @@
-import { createInventoryDatabase } from "../fixtures/live-stock"
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Kysely } from "kysely"
 import { BunSqliteDialect } from "kysely-bun-sqlite"
@@ -11,7 +11,7 @@ import {
 } from "../fixtures/catalog-category-index"
 
 test("category listings read the category index, not every catalog row", async () => {
-  const sqlite = createInventoryDatabase()
+  const sqlite = new Database(":memory:")
   const queries: Array<{ sql: string; parameters: readonly unknown[] }> = []
   const db = new Kysely<any>({
     dialect: new BunSqliteDialect({ database: sqlite }),
@@ -33,6 +33,14 @@ test("category listings read the category index, not every catalog row", async (
         (3, 'Resistors', 'Resistor Networks', '0603', 0),
         (4, 'Capacitors', 'MLCC', '0402', 7),
         (5, NULL, NULL, NULL, 1);`)
+    sqlite.exec(
+      await Bun.file(
+        new URL(
+          "../../cf-proxy/migrations/0017_live_stock.sql",
+          import.meta.url,
+        ),
+      ).text(),
+    )
     const run = async (params: Record<string, string>) => {
       queries.length = 0
       const result = await getD1Handler("/categories/list")!(

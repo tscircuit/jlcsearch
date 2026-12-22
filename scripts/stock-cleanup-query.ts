@@ -10,19 +10,6 @@ type CleanupQueryOptions = {
   pause?: (ms: number) => Promise<unknown>
 }
 
-// Four updates of 1,000 safe integer IDs fit in one 100 KB D1 request.
-// Limit bursts when a page affects many published tables.
-export async function writeStockCleanupBatches(
-  execute: (sql: string) => Promise<unknown>,
-  updates: string[],
-  pause: () => Promise<unknown>,
-) {
-  for (let offset = 0; offset < updates.length; offset += 4) {
-    await execute(updates.slice(offset, offset + 4).join(";\n"))
-    if (offset + 4 < updates.length) await pause()
-  }
-}
-
 // Cleanup uses only reads and repeatable, guarded writes. Its small statements
 // belong on /query, never Wrangler's --file /import path, which blocks D1.
 export function createStockCleanupQuery({
