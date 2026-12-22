@@ -228,6 +228,27 @@ const routeCases: RouteCase[] = [
     filters: [stringEquals("package"), stringEquals("axes")],
   },
   {
+    name: "humidity_sensors",
+    path: "/humidity_sensors/list?json=true",
+    responseKey: "humidity_sensors",
+    requiredFields: [
+      "lcsc",
+      "mfr",
+      "package",
+      "stock",
+      "price1",
+      "humidity_range",
+      "humidity_tolerance",
+      "interface",
+    ],
+    booleanFields: ["in_stock", "is_basic", "is_preferred"],
+    filters: [
+      stringEquals("package"),
+      stringEquals("humidity_range"),
+      stringEquals("interface"),
+    ],
+  },
+  {
     name: "headers",
     path: "/headers/list?json=true",
     responseKey: "headers",
