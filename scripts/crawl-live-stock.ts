@@ -89,7 +89,7 @@ export async function resolveStockCategory(
   )
 }
 
-export async function fetchStockPage(
+export async function fetchCatalogPage(
   category: string,
   subcategory: string,
   page: number,
@@ -140,6 +140,16 @@ export async function fetchStockPage(
   )
   if (info.list.length !== expectedLength)
     throw new Error("Incomplete JLCPCB pagination")
+  return { total: info.total as number, list: info.list as any[] }
+}
+
+export async function fetchStockPage(
+  category: string,
+  subcategory: string,
+  page: number,
+  fetcher: typeof fetch = fetch,
+) {
+  const info = await fetchCatalogPage(category, subcategory, page, fetcher)
   const distinct = new Map<number, LiveStockRow>()
   let duplicateRows = 0
   let rejectedRows = 0
@@ -174,7 +184,7 @@ export async function fetchStockPage(
       `No valid live stock rows for ${category}/${subcategory} page ${page}: rejected=${rejectedRows}`,
     )
   return {
-    total: info.total as number,
+    total: info.total,
     rows: [...distinct.values()],
     duplicateRows,
     rejectedRows,

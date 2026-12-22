@@ -856,6 +856,24 @@ export interface PhotoDiode {
   stock: number | null
 }
 
+export interface PressureSensor {
+  absolute_accuracy: string | null
+  attributes: string | null
+  description: string | null
+  in_stock: number | null
+  interface: string | null
+  is_basic: number | null
+  is_preferred: number | null
+  lcsc: number | null
+  mfr: string | null
+  operating_temperature: string | null
+  package: string | null
+  pressure_range: string | null
+  price1: number | null
+  stock: number | null
+  supply_voltage: string | null
+}
+
 export interface Potentiometer {
   attributes: string | null
   description: string | null
@@ -1218,6 +1236,7 @@ export interface DB {
   photo_diode: PhotoDiode
   optical_sensor: OpticalSensor
   potentiometer: Potentiometer
+  pressure_sensor: PressureSensor
   buzzer: Buzzer
   stepper_motor_driver: StepperMotorDriver
   relay: Relay

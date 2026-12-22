@@ -46,6 +46,7 @@ import { oledDisplayTableSpec } from "lib/db/derivedtables/oled_display"
 import { pcieM2ConnectorTableSpec } from "lib/db/derivedtables/pcie_m2_connector"
 import { opticalSensorTableSpec } from "lib/db/derivedtables/optical-sensor"
 import { photoDiodeTableSpec } from "lib/db/derivedtables/photo-diode"
+import { pressureSensorTableSpec } from "lib/db/derivedtables/pressure-sensor"
 import { potentiometerTableSpec } from "lib/db/derivedtables/potentiometer"
 import { stepperMotorDriverTableSpec } from "lib/db/derivedtables/stepper-motor-driver"
 import { relayTableSpec } from "lib/db/derivedtables/relay"
@@ -100,6 +101,7 @@ export const DERIVED_TABLES: DerivedTableSpec<any>[] = [
   ledSegmentDisplayTableSpec,
   lcdDisplayTableSpec,
   potentiometerTableSpec,
+  pressureSensorTableSpec,
   fuseTableSpec,
   bjtTransistorTableSpec,
   switchTableSpec,

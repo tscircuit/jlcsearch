@@ -68,6 +68,7 @@ DERIVED_TABLES=(
   photo_diode
   optical_sensor
   potentiometer
+  pressure_sensor
   relay
   stepper_motor_driver
   resistor
