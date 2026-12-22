@@ -20,6 +20,9 @@ on:
   pull_request:
     paths:
       - "scripts/crawl-live-stock.ts"
+      - "scripts/refresh-due-stock.ts"
+      - "cf-proxy/migrations/0032_stock_refresh.sql"
+      - "tests/stock-refresh.test.ts"
       - "scripts/expire-unverified-stock.ts"
       - "scripts/stock-cleanup-query.ts"
       - "scripts/stock-cleanup-targets.ts"
@@ -45,7 +48,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun scripts/crawl-live-stock.ts --probe
       - run: bun test tests/requested-stock.test.ts
-      - run: bun test tests/stock-cleanup.test.ts tests/stock-cleanup-query.test.ts tests/stock-cleanup-targets.test.ts tests/live-stock-run.test.ts tests/live-stock-workflow.test.ts
+      - run: bun test tests/stock-cleanup.test.ts tests/stock-cleanup-query.test.ts tests/stock-cleanup-targets.test.ts tests/live-stock-run.test.ts tests/live-stock-workflow.test.ts tests/stock-refresh.test.ts
       - run: bun install --cwd cf-proxy --frozen-lockfile
       - name: Verify inventory cache expiration
         working-directory: cf-proxy

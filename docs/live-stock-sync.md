@@ -8,18 +8,41 @@ directly from JLCPCB's website category API and is stored independently in D1.
 
 `Refresh live inventory` runs hourly at minute 23, sharing the
 `production-d1-sync` lock with catalog imports. It defaults to 1,000 pages per
-run (up to 100,000 observations) and 1,000 pages per category visit. It finishes
-an ongoing scan before starting the oldest attempted/completed category. Large categories save their page
-cursor and continue on a later visit; a failed category cannot starve others.
-Website category names are resolved from exact LCSC matches and saved separately
-from the catalog taxonomy. Requests are serial with a 250 ms delay between
-pages and a 30 second timeout.
+run (up to 100,000 observations). Exact LCSC matches identify the JLCPCB
+category for each catalog entry. Catalog names that refer to the same website
+category share a scan.
+
+1. **Priority refresh.** A website category becomes due after one third of
+   the verification lifetime (24 hours by default), measured from its latest
+   completed full scan or the start of its last priority scan. The crawler
+   resumes pending pages and then takes the oldest due categories. This pass
+   uses at most half the run budget, with at most 50 pages per category or
+   the configured per-visit limit, whichever is smaller.
+2. **Full rotation.** The remaining budget goes to full scans, resuming
+   saved cursors first and then visiting the least recently attempted
+   categories. The default per-visit limit is 1,000 pages. Only a complete,
+   consistent full scan can establish that a part is missing.
+
+For up to 1,000 website parts, the priority pass checks all quantities,
+including zero. For larger categories it requests in-stock parts with
+`startStockNumber: 1`, starting at page one of the filtered results. The
+separate `_jlcsearch_stock_refresh` cursor remembers the filter and page
+across runs. Priority writes leave full-scan membership intact. An omitted
+part keeps its original timestamp and expires normally unless verified.
+When catalog and website labels disagree, only a full scan of the part's
+own website source can invalidate a live observation through absence.
+
+Requests are serial with a 250 ms delay between pages and a 30 second
+timeout. A failed page uses one request slot. Priority failures get an
+hour of backoff. Each pass stops after three consecutive failures.
 
 The initial goal is a complete sweep every 24–48 hours. This is a target,
 not a guarantee: website categories include parts outside our catalog, and
 request failures, changing page order, changing totals, and queued runs reduce
 throughput. Each run publishes a `live-stock-coverage` artifact and Actions
 summary with counts checked within 24 hours, 48 hours, and the freshness limit.
+The `priorityRefresh` section breaks out the number of website categories
+due at the start of the run, page requests, verified rows and errors.
 Use these measurements to adjust the workflow's `max_pages` and
 `pages_per_category` inputs rather than inferring coverage from job success.
 
