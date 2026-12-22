@@ -201,36 +201,53 @@ export async function fetchStockPage(
 const predicate = (c: StockCategory) =>
   `category=${sqlString(c.category)} AND subcategory=${sqlString(c.subcategory)}`
 
+const expiryCutoff = "unixepoch() - policy.max_age_seconds"
 const expiringBeforeNextRun = `live.expired = 0 AND live.observed_stock IS NOT NULL
-  AND live.checked_at BETWEEN unixepoch() - policy.max_age_seconds
-    AND unixepoch() - policy.max_age_seconds + ${CRAWL_INTERVAL_SECONDS}`
+  AND live.checked_at BETWEEN ${expiryCutoff} AND ${expiryCutoff} + ${CRAWL_INTERVAL_SECONDS}`
 
-// Keep one position per website category. Only observations that cannot
-// wait for the next hourly run interrupt the oldest-first rotation.
-export const CATEGORY_CRAWL_QUERY = `SELECT queue.*, due.oldest_check FROM (
+// Use the source that verified the quantity. Exact checks may only have a
+// catalog category. Include overdue checks even if expiry cleanup fell behind.
+const stockDeadlines = `SELECT
+  COALESCE(live.category, part.category) AS category,
+  COALESCE(live.subcategory, part.subcategory) AS subcategory,
+  MIN(live.checked_at) FILTER (WHERE ${expiringBeforeNextRun}) AS oldest_check,
+  MIN(live.checked_at) FILTER (WHERE live.expired=1 OR live.checked_at < ${expiryCutoff}) AS oldest_expired
+FROM _jlcsearch_stock_policy AS policy
+CROSS JOIN _jlcsearch_live_stock AS live
+LEFT JOIN component_catalog AS part ON live.category IS NULL AND part.lcsc=live.lcsc
+WHERE policy.id=1 AND live.observed_stock IS NOT NULL
+  AND (live.expired=1 OR (live.expired=0 AND live.checked_at <= ${expiryCutoff} + ${CRAWL_INTERVAL_SECONDS}))
+GROUP BY 1, 2`
+
+// One website scan serves all its catalog aliases. Use their highest
+// priority and the most recently saved cursor, even on different aliases.
+export const CATEGORY_CRAWL_QUERY = `SELECT * FROM (
 SELECT c.category, c.subcategory,
   COALESCE(p.next_page, 1) AS next_page, COALESCE(p.cycle, '') AS cycle,
   p.expected_total, COALESCE(p.consistent, 1) AS consistent, p.web_category, p.web_subcategory,
   MAX(COALESCE(p.completed_at, 0), COALESCE(p.attempted_at, 0)) AS last_visit,
-  ROW_NUMBER() OVER (PARTITION BY p.web_category, p.web_subcategory
+  MIN(d.oldest_check) OVER website AS oldest_check,
+  MIN(d.oldest_expired) OVER website AS oldest_expired,
+  MAX(EXISTS(SELECT 1 FROM component_catalog AS part
+    WHERE part.category=c.category AND part.subcategory=c.subcategory
+      AND NOT EXISTS (SELECT 1 FROM _jlcsearch_live_stock AS o WHERE o.lcsc=part.lcsc)
+  )) OVER website AS has_unverified,
+  ROW_NUMBER() OVER (website
     ORDER BY MAX(p.completed_at, p.attempted_at) DESC, (p.cycle != '') DESC,
       c.category, c.subcategory) AS alias_rank
 FROM (SELECT DISTINCT category, subcategory FROM component_catalog
   WHERE category IS NOT NULL AND category != '' AND subcategory IS NOT NULL AND subcategory != '') AS c
 LEFT JOIN _jlcsearch_stock_categories AS p
   ON p.category=c.category AND p.subcategory=c.subcategory
+LEFT JOIN (${stockDeadlines}) AS d ON d.category=c.category AND d.subcategory=c.subcategory
+WINDOW website AS (PARTITION BY p.web_category IS NULL, p.web_subcategory IS NULL,
+  COALESCE(p.web_category, c.category), COALESCE(p.web_subcategory, c.subcategory))
 ) AS queue
-LEFT JOIN (
-  SELECT mapping.web_category, mapping.web_subcategory, MIN(live.checked_at) AS oldest_check
-  FROM _jlcsearch_stock_policy AS policy
-  CROSS JOIN _jlcsearch_live_stock AS live
-  JOIN _jlcsearch_stock_categories AS mapping USING (category, subcategory)
-  WHERE policy.id=1 AND ${expiringBeforeNextRun}
-  GROUP BY mapping.web_category, mapping.web_subcategory
-) AS due USING (web_category, web_subcategory)
-WHERE (web_category IS NULL OR web_subcategory IS NULL OR alias_rank=1)
+WHERE alias_rank=1
   AND (cycle != '' OR consistent != 0 OR last_visit <= unixepoch() - ${CRAWL_INTERVAL_SECONDS})
-ORDER BY oldest_check IS NULL, oldest_check, (cycle != '') DESC, last_visit, category, subcategory;`
+ORDER BY oldest_check IS NULL, oldest_check,
+  oldest_expired IS NULL, oldest_expired, has_unverified DESC,
+  (cycle != '') DESC, last_visit, category, subcategory;`
 
 export async function crawlCategory({
   category: c,

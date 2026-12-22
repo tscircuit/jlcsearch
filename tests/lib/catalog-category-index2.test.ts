@@ -81,6 +81,10 @@ test("category listings read the category index, not every catalog row", async (
       `component_catalog USING COVERING INDEX ${CATEGORY_INDEX}`,
     )
     expect(plan).toContain("idx_live_stock_expiry")
+    expect(plan).toContain(
+      `SEARCH part USING INDEX ${CATEGORY_INDEX} (category=? AND subcategory=?)`,
+    )
+    expect(plan).toContain("SEARCH o USING INTEGER PRIMARY KEY")
   } finally {
     await db.destroy()
   }

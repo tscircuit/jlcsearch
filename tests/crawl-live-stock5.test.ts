@@ -12,10 +12,16 @@ test("expires observations without false zeroes and rotates failed categories be
     insertPart(db, 1)
     insertPart(db, 2)
     db.exec(`UPDATE component_catalog SET subcategory='Other Switches' WHERE lcsc=2;
-      INSERT INTO _jlcsearch_stock_categories(category,subcategory,attempted_at) VALUES ('Switches','Slide Switches',unixepoch());
+      INSERT INTO _jlcsearch_stock_categories(category,subcategory,attempted_at,consistent) VALUES ('Switches','Slide Switches',unixepoch(),0);
       INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at) VALUES (1,100,unixepoch()-73*3600),(2,10,unixepoch());`)
+    expect(
+      (await execute(CATEGORY_CRAWL_QUERY)).map((row) => row.subcategory),
+    ).toEqual(["Other Switches"])
+    db.exec(
+      "UPDATE _jlcsearch_stock_categories SET attempted_at=unixepoch()-3600",
+    )
     expect((await execute(CATEGORY_CRAWL_QUERY))[0].subcategory).toBe(
-      "Other Switches",
+      "Slide Switches",
     )
     expect(await expireLiveStock(execute, targets)).toBe(1)
     expect(await expireLiveStock(execute, targets)).toBe(0)
