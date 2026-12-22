@@ -31,6 +31,12 @@ This sets the deadline to 24 hours from now.
 UPDATE _jlcsearch_stock_policy SET grace_until = unixepoch() + 86400 WHERE id = 1;
 ```
 
+## Restoring previously cleared counts
+
+The crawler fills empty quantities once from verified observations. It keeps
+original timestamps and skips unindexed tables. Set `cleanup_max_pages` to zero
+to pause both cleanup and recovery.
+
 ## Response validation and recovery
 
 Partial scans update only verified rows. Failed runs can resume safely.

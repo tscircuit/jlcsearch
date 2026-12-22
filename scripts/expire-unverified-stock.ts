@@ -1,5 +1,6 @@
 import type { StockSyncTarget } from "./generate-stock-sync-sql"
 import { sqlString } from "./live-stock-policy"
+import { writeStockCleanupBatches } from "./stock-cleanup-query"
 import {
   indexedStockCleanupTargets,
   stockCleanupCandidatesSql,
@@ -81,7 +82,7 @@ export async function expireUnverifiedStock(
             ) => `UPDATE "${table.name}" AS t SET stock=NULL${table.has_in_stock ? ", in_stock=0" : ""}
               WHERE lcsc IN (${missing.map((row) => row.lcsc).join(",")})
               AND stock IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM _jlcsearch_live_stock AS o WHERE o.lcsc=t.lcsc);`,
+              AND NOT EXISTS (SELECT 1 FROM _jlcsearch_live_stock AS o WHERE o.lcsc=t.lcsc)`,
           )
         : []
       // Recheck observations in each UPDATE: an exact-part refresh can run
@@ -89,12 +90,7 @@ export async function expireUnverifiedStock(
       // Checkpoint only every ten pages, on table completion or at the run limit.
       // After interruption, replaying unsaved pages is safe: writes are guarded
       // and repeatable. Never advance progress before every update succeeds.
-      // At most four 1,000-ID updates per query request (below 100 KB even
-      // for 16-digit IDs). Pace batches when many published tables need edits.
-      for (let offset = 0; offset < updates.length; offset += 4) {
-        await execute(updates.slice(offset, offset + 4).join("\n"))
-        if (offset + 4 < updates.length) await pause()
-      }
+      await writeStockCleanupBatches(execute, updates, pause)
       if (
         pagesSinceCheckpoint >= CHECKPOINT_PAGES ||
         done ||

@@ -1,3 +1,4 @@
+import { restoreClearedStock } from "./restore-cleared-stock"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -626,16 +627,30 @@ export async function runLiveStockCrawl({
   const expired = await runCleanup("expired_stock", () =>
     markStaleStock(execute),
   )
-  const unverifiedExpired = cleanupMaxPages
+  const cleanup = cleanupMaxPages
+    ? Promise.resolve().then(createCleanupExecute)
+    : null
+  const unverifiedExpired = cleanup
     ? await runCleanup("unverified_stock", async () =>
         expireUnverifiedStock(
-          await createCleanupExecute(),
+          await cleanup,
           targets,
           cleanupMaxPages,
           cleanupPause,
         ),
       )
     : 0
+  const restorationCandidates =
+    cleanup && unverifiedExpired !== null
+      ? await runCleanup("restore_cleared_stock", async () =>
+          restoreClearedStock(
+            await cleanup,
+            targets,
+            cleanupMaxPages,
+            cleanupPause,
+          ),
+        )
+      : 0
   const categories: (StockCategory & { oldest_check: number | null })[] =
     await execute(CATEGORY_CRAWL_QUERY)
   const dueCategories = categories.filter((c) => c.oldest_check != null).length
@@ -718,6 +733,7 @@ export async function runLiveStockCrawl({
     truncatedCategories,
     expired,
     unverifiedExpired,
+    restorationCandidates,
     cleanup: {
       maxPages: cleanupMaxPages,
       unverifiedStatus: !cleanupMaxPages
