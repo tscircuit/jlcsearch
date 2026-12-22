@@ -1,16 +1,10 @@
 import { describe, expect, it } from "vitest"
 import worker from "../src/index"
-import { createLiveStockTables } from "./test-env"
+import { createInventoryTestEnv } from "./test-env"
 
 const workerTest = "Bun" in globalThis ? it.skip : it
 
-async function createInventoryTables(db: D1Database) {
-  await createLiveStockTables(db)
-  await db
-    .prepare(`CREATE TABLE _jlcsearch_requested_parts (
-    lcsc INTEGER PRIMARY KEY, requested_at INTEGER NOT NULL, attempted_at INTEGER DEFAULT 0,
-    verified_at INTEGER, component_json TEXT, last_error TEXT)`)
-    .run()
+async function createSearchIndex(db: D1Database) {
   await db
     .prepare(`CREATE TABLE search_index (
     lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
@@ -23,8 +17,8 @@ describe("exact BOM availability", () => {
   workerTest(
     "only a verified staff session can refresh and persist exact JLCPCB tiers",
     async () => {
-      const { env, fetchMock } = await import("cloudflare:test")
-      await createInventoryTables(env.DB)
+      const { env, fetchMock } = await createInventoryTestEnv()
+      await createSearchIndex(env.DB)
       const path = "/components/list.json?search=C2060769"
       const refresh = `${path}&refresh_price=true`
       const lookup = (url: string, method = "GET", bearer?: string) =>
@@ -144,8 +138,8 @@ describe("exact BOM availability", () => {
   workerTest(
     "enrolls misses, returns unknown/zero honestly, and ignores stale response caches",
     async () => {
-      const { env } = await import("cloudflare:test")
-      await createInventoryTables(env.DB)
+      const { env } = await createInventoryTestEnv()
+      await createSearchIndex(env.DB)
       await env.DB.prepare(
         "INSERT INTO search_index (lcsc,mfr,stock) VALUES (7519,'USBLC6-2SC6',NULL), (970725,'CH224K',0)",
       ).run()

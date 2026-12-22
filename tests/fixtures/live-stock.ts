@@ -1,29 +1,23 @@
+import { readFileSync } from "node:fs"
 import { Database } from "bun:sqlite"
 import type { Execute } from "../../scripts/crawl-live-stock"
+import { inventoryMigrations } from "./inventory-migrations"
+
+const schema = inventoryMigrations.map((file) =>
+  readFileSync(
+    new URL(`../../cf-proxy/migrations/${file}`, import.meta.url),
+    "utf8",
+  ),
+)
+
+export function createInventoryDatabase(path = ":memory:") {
+  const db = new Database(path)
+  for (const migration of schema) db.exec(migration)
+  return db
+}
 
 export async function stockDatabase() {
-  const db = new Database(":memory:")
-  db.exec(
-    await Bun.file(
-      new URL("../../cf-proxy/migrations/0017_live_stock.sql", import.meta.url),
-    ).text(),
-  )
-  db.exec(
-    await Bun.file(
-      new URL(
-        "../../cf-proxy/migrations/0027_stock_cleanup_progress.sql",
-        import.meta.url,
-      ),
-    ).text(),
-  )
-  db.exec(
-    await Bun.file(
-      new URL(
-        "../../cf-proxy/migrations/0029_live_price_tiers.sql",
-        import.meta.url,
-      ),
-    ).text(),
-  )
+  const db = createInventoryDatabase()
   for (const table of ["component_catalog", "search_index", "switch"]) {
     db.exec(`CREATE TABLE "${table}" (lcsc INTEGER PRIMARY KEY, stock INTEGER,
       in_stock INTEGER, category TEXT, subcategory TEXT, mfr TEXT)`)

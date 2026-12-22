@@ -54,14 +54,6 @@ const adapter = (db: Database) =>
 
 async function fixture() {
   const f = await stockDatabase()
-  f.db.exec(
-    await Bun.file(
-      new URL(
-        "../cf-proxy/migrations/0019_requested_stock.sql",
-        import.meta.url,
-      ),
-    ).text(),
-  )
   return { ...f, d1: adapter(f.db) }
 }
 
