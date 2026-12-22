@@ -189,6 +189,15 @@ jobs:
         working-directory: cf-proxy
         run: bun install --frozen-lockfile
 
+      - name: Include humidity sensors in automatic builds and catalog or stock replacements
+        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        run: |
+          # Keep archive-only parts when the live refresh replaces the D1 table.
+          tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
+          if [[ ",${tables}," != *",humidity_sensor,"* ]]; then
+            echo "DERIVED_TABLES_LIST=${tables},humidity_sensor" >> "$GITHUB_ENV"
+          fi
+
       - name: Generate daily database cache key
         id: cache-date
         run: |
@@ -250,6 +259,10 @@ jobs:
       - name: Refresh slide-switch stock directly from JLCPCB
         if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',switch,')
         run: bun scripts/refresh-slide-switch-stock.ts
+
+      - name: Refresh humidity sensors from the live JLCPCB catalog
+        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',humidity_sensor,')
+        run: bun scripts/refresh-humidity-sensors.ts
 
       - name: Verify prepared derived tables
         run: |
@@ -377,6 +390,16 @@ jobs:
           SYNC_SEARCH_INDEX: "0"
         run: bash ./cf-proxy/scripts/sync-db.sh
 
+      - name: Sync live humidity sensors during catalog and stock refreshes
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        env:
+          SYNC_DERIVED_TABLES: "1"
+          DERIVED_TABLES_LIST: humidity_sensor
+          REBUILD_DERIVED_TABLES: "0"
+          SYNC_COMPONENT_CATALOG: "0"
+          SYNC_SEARCH_INDEX: "0"
+        run: bash ./cf-proxy/scripts/sync-db.sh
+
       - name: Sync stock quantities and live observations to every D1 stock table
         env:
           STOCK_SYNC_INCLUDE_PRICES: ${{ env.SYNC_SCOPE == 'stock_and_price' && '1' || '0' }}
@@ -495,6 +518,8 @@ jobs:
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/npu_chips/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",barrel_jack,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/barrel_jacks/list.json"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",humidity_sensor,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/humidity_sensors/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",micro_usb_connector,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/micro_usb_connectors/list.json"
             else

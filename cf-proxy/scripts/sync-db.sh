@@ -48,6 +48,7 @@ DERIVED_TABLES=(
   gas_sensor
   gyroscope
   header
+  humidity_sensor
   hdmi_port
   io_expander
   jst_connector

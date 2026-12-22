@@ -299,6 +299,54 @@ describe("buildDerivedSyncDatabase", () => {
     }
   })
 
+  test("builds humidity sensors with the same columns and indexes as D1", async () => {
+    const { sourcePath, outputPath } = await createSourceDatabase()
+    const source = new Database(sourcePath)
+    source.exec(`
+      UPDATE jlc_components SET category='Sensors', subcategory='Temperature and Humidity Sensor',
+        mfr='SHT21-TR-1.5KS', description='', attributes='{"Voltage - Supply":"3.3V"}';
+      UPDATE lcsc_components SET attributes='{"Interface":"-"}';
+      INSERT INTO jlc_components VALUES (2, unixepoch(), 1, 1, 'Sensors',
+        'Temperature and Humidity Sensor', 'FT18B20', 'SMD', 6, '', 'expand', 0, unixepoch(),
+        '', '', 1200, '1-:0.5', '{}');
+    `)
+    source.close()
+    await buildDerivedSyncDatabase({
+      sourcePath,
+      outputPath,
+      tableNames: ["humidity_sensor"],
+      logger: () => {},
+    })
+    const output = new Database(outputPath, { readonly: true })
+    const migrated = new Database(":memory:")
+    try {
+      expect(output.query("SELECT * FROM humidity_sensor").all()).toMatchObject(
+        [
+          {
+            mfr: "SHT21-TR-1.5KS",
+            stock: 250,
+            price1: 1.25,
+            is_preferred: 1,
+            humidity_range: "0%RH~100%RH",
+            interface: "I2C",
+            supply_voltage: "3.3V",
+          },
+        ],
+      )
+      migrated.exec(
+        await Bun.file("cf-proxy/migrations/0031_humidity_sensor.sql").text(),
+      )
+      for (const query of [
+        "SELECT name, upper(type), pk FROM pragma_table_info('humidity_sensor') ORDER BY cid",
+        "SELECT name FROM pragma_index_list('humidity_sensor') ORDER BY name",
+      ])
+        expect(migrated.query(query).all()).toEqual(output.query(query).all())
+    } finally {
+      migrated.close()
+      output.close()
+    }
+  })
+
   test("uses JLC manufacturer metadata for NPU chips missing from LCSC", async () => {
     const { sourcePath, outputPath } = await createSourceDatabase()
     const source = new Database(sourcePath)

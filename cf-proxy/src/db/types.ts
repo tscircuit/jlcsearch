@@ -502,21 +502,21 @@ export interface Header {
 }
 
 export interface HumiditySensor {
-  lcsc: number
-  mfr: string | null
-  package: string | null
-  stock: number | null
-  in_stock: number | null
-  price1: number | null
+  attributes: string | null
+  description: string | null
   humidity_range: string | null
   humidity_tolerance: string | null
-  temperature_range: string | null
+  in_stock: number | null
   interface: string | null
-  supply_voltage: string | null
   is_basic: number | null
   is_preferred: number | null
-  description: string | null
-  attributes: string
+  lcsc: number | null
+  mfr: string | null
+  package: string | null
+  price1: number | null
+  stock: number | null
+  supply_voltage: string | null
+  temperature_range: string | null
 }
 
 export interface HdmiPort {

@@ -22,6 +22,8 @@ interface FilterConfig {
 }
 
 interface TableConfig {
+  preserveUnknownStock?: boolean
+  emptyMessage?: string
   filters: Record<string, FilterConfig>
   paramAliases?: Record<string, string>
   targetSort?: {
@@ -138,6 +140,8 @@ export async function queryTable(
       }
     } else if (type === "boolean") {
       const boolValue = value === "true" || value === "1" ? 1 : 0
+      if (field === "in_stock" && config.preserveUnknownStock)
+        conditions.push(sql`stock IS NOT NULL`)
       conditions.push(sql`${column} = ${boolValue}`)
     } else if (type === "number_tolerance") {
       // For resistance/capacitance with tolerance
@@ -213,7 +217,11 @@ export async function queryTable(
   }
 
   const result = await query.execute(db)
-  return (result.rows as Array<Record<string, unknown>>).map(normalizeJsonRow)
+  return (result.rows as Array<Record<string, unknown>>).map((row) => {
+    // Stock expiry clears the quantity and resets in_stock to zero.
+    if (config.preserveUnknownStock && row.stock === null) row.in_stock = null
+    return normalizeJsonRow(row)
+  })
 }
 
 export async function queryFilterOptions(
@@ -648,10 +656,22 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
     },
   },
   humidity_sensor: {
+    preserveUnknownStock: true,
+    emptyMessage: "No humidity sensors match these filters.",
+    helpText:
+      "Humidity ranges and tolerances use relative humidity (%RH). Blank specifications are unknown. Set In Stock to Yes to show available parts only.",
     filters: {
       package: { field: "package", type: "string" },
-      humidity_range: { field: "humidity_range", type: "string" },
-      humidity_tolerance: { field: "humidity_tolerance", type: "string" },
+      humidity_range: {
+        field: "humidity_range",
+        type: "string",
+        placeholder: "0%RH~100%RH",
+      },
+      humidity_tolerance: {
+        field: "humidity_tolerance",
+        type: "string",
+        placeholder: "±2%RH",
+      },
       interface: { field: "interface", type: "string" },
       stock_min: { field: "stock", type: "number", operator: ">=" },
       in_stock: { field: "in_stock", type: "boolean" },

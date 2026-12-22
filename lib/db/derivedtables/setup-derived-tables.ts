@@ -26,6 +26,7 @@ import { fpcConnectorTableSpec } from "lib/db/derivedtables/fpc_connector"
 import { fuseTableSpec } from "lib/db/derivedtables/fuse"
 import { gasSensorTableSpec } from "lib/db/derivedtables/gas_sensor"
 import { gyroscopeTableSpec } from "lib/db/derivedtables/gyroscope"
+import { humiditySensorTableSpec } from "lib/db/derivedtables/humidity-sensor"
 import { headerTableSpec } from "lib/db/derivedtables/header"
 import { hdmiPortTableSpec } from "lib/db/derivedtables/hdmi-port"
 import { ioExpanderTableSpec } from "lib/db/derivedtables/io_expander"
@@ -66,6 +67,7 @@ export const DERIVED_TABLES: DerivedTableSpec<any>[] = [
   capacitorTableSpec,
   ledTableSpec,
   headerTableSpec,
+  humiditySensorTableSpec,
   hdmiPortTableSpec,
   adcTableSpec,
   analogMultiplexerTableSpec,
