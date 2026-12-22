@@ -34,8 +34,8 @@ export function requestedStockUpdates(
     .map((row) => {
       if (
         exactLcsc(String(row.lcsc)) === null ||
-        !Number.isSafeInteger(row.stock) ||
-        row.stock! < 0
+        (row.stock !== null &&
+          (!Number.isSafeInteger(row.stock) || row.stock < 0))
       )
         throw new Error("Invalid requested stock observation")
       return row.lcsc
@@ -63,7 +63,7 @@ export async function refreshRequestedStock({
 }: {
   execute: Execute
   targets: StockSyncTarget[]
-  fetcher?: typeof fetch
+  fetcher?: Parameters<typeof fetchExactStock>[1]
   now?: () => number
   pause?: () => Promise<unknown>
 }) {
@@ -85,7 +85,7 @@ export async function refreshRequestedStock({
       WHERE lcsc IN (${batch.map((r) => r.lcsc).join(",")});`)
     const observations: {
       lcsc: number
-      stock: number
+      stock: number | null
       stock_checked_at: number
     }[] = []
     const updates: string[] = []
@@ -106,6 +106,9 @@ export async function refreshRequestedStock({
         report.push({ lcsc, stock: component.stock })
       } catch (error) {
         const message = String(error).slice(0, 500)
+        if (error instanceof ExactPartNotFoundError) {
+          observations.push({ lcsc, stock: null, stock_checked_at: now() })
+        }
         updates.push(
           `UPDATE _jlcsearch_requested_parts SET last_error=${sqlString(message)} WHERE lcsc=${lcsc};`,
         )
