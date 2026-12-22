@@ -4,12 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   CATEGORY_CRAWL_QUERY,
+  STOCK_COVERAGE_QUERY,
   crawlCategory,
   expireLiveStock,
-  fetchStockPage,
   runLiveStockCrawl,
 } from "../scripts/crawl-live-stock"
-import { DUE_STOCK_QUERY, refreshDueStock } from "../scripts/refresh-due-stock"
 import { insertPart, response, stockDatabase } from "./fixtures/live-stock"
 
 async function fixture() {
@@ -56,85 +55,65 @@ async function fixture() {
   }
 }
 
-test("renews a 71-hour-old part before a long full scan consumes the run, without changing the 72-hour limit", async () => {
+test("urgent sources share the run, even when the first scan could consume every page", async () => {
   const f = await fixture()
   try {
-    f.source(9667, "Accelerometers", 71)
-    f.source(9668, "Gyroscope", 71, "Accelerometers")
-    insertPart(f.db, 9669)
     f.source(1, "Slide Switches", 1)
+    f.source(9667, "Accelerometers", 2)
+    f.source(9668, "Gyroscope", 1, "Accelerometers")
+    f.source(3, "Unfinished", 3)
     f.db.exec(`UPDATE _jlcsearch_stock_categories SET cycle='large',next_page=2,expected_total=5000
-      WHERE subcategory='Slide Switches';
-      INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,seen_cycle)
-      VALUES (9667,10000,unixepoch()-71*3600,'previous'),(9668,25,unixepoch()-71*3600,'previous');`)
-    const requests: any[] = []
+      WHERE subcategory IN ('Slide Switches','Unfinished');
+      INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,category,subcategory)
+      VALUES (1,5,unixepoch()-71*3600-1200,'Switches','Slide Switches'),
+        (9667,10000,unixepoch()-71*3600,'Switches','Accelerometers');`)
+    const requests: string[] = []
     await f.run(2, (request) => {
-      requests.push(request)
-      if (request.secondSortName === "Accelerometers")
-        return Response.json({
-          code: 200,
-          data: {
-            componentPageInfo: {
-              total: 2,
-              list: [
-                {
-                  componentCode: "C9667",
-                  componentTypeEn: "Accelerometers",
-                  stockCount: 10500,
-                },
-                {
-                  componentCode: "C9669",
-                  componentTypeEn: "Accelerometers",
-                  stockCount: 0,
-                },
-              ],
-            },
+      requests.push(request.secondSortName + "/" + request.currentPage)
+      if (request.secondSortName === "Slide Switches")
+        return response(
+          5000,
+          Array.from({ length: 100 }, (_, i) => i + 1),
+          7,
+        )
+      return Response.json({
+        code: 200,
+        data: {
+          componentPageInfo: {
+            total: 2,
+            list: [
+              {
+                componentCode: "C9667",
+                componentTypeEn: "Accelerometers",
+                stockCount: 10500,
+              },
+              {
+                componentCode: "C9668",
+                componentTypeEn: "Accelerometers",
+                stockCount: 0,
+              },
+            ],
           },
-        })
-      return response(
-        5000,
-        Array.from({ length: 100 }, (_, i) => i + 101),
-      )
+        },
+      })
     })
-    expect(requests).toHaveLength(2)
-    expect(requests[0]).toMatchObject({
-      secondSortName: "Accelerometers",
-      currentPage: 1,
-    })
-    expect(requests[0]).not.toHaveProperty("startStockNumber")
-    expect(requests[1]).toMatchObject({
-      secondSortName: "Slide Switches",
-      currentPage: 2,
-    })
-    expect(requests[1]).not.toHaveProperty("startStockNumber")
+    expect(requests).toEqual(["Slide Switches/2", "Accelerometers/1"])
     expect(await f.report.json()).toMatchObject({
       pages: 2,
-      priorityRefresh: { pages: 1, checked: 2, due: 1 },
-      coverage: [{ max_age_seconds: 259200 }],
+      dueCategories: 2,
+      coverage: [{ max_age_seconds: 259200, expiring_before_next_run: 0 }],
     })
-    expect(
-      f.db
-        .query(
-          "SELECT lcsc,observed_stock,seen_cycle FROM _jlcsearch_live_stock WHERE lcsc IN (9667,9668) ORDER BY lcsc",
-        )
-        .all(),
-    ).toEqual([
-      { lcsc: 9667, observed_stock: 10500, seen_cycle: "previous" },
-      { lcsc: 9668, observed_stock: 25, seen_cycle: "previous" },
-    ])
-    // Two hours later only the omitted observation should expire.
-    f.db.exec("UPDATE _jlcsearch_live_stock SET checked_at=checked_at-7200")
-    expect(await expireLiveStock(f.execute, f.targets)).toBe(1)
+    f.db.exec("UPDATE _jlcsearch_live_stock SET checked_at=checked_at-3*3600")
+    expect(await expireLiveStock(f.execute, f.targets)).toBe(0)
     for (const target of f.targets)
       expect(
         f.db
           .query(
-            `SELECT stock,in_stock FROM "${target.name}" WHERE lcsc IN (9667,9668,9669) ORDER BY lcsc`,
+            `SELECT stock,in_stock FROM "${target.name}" WHERE lcsc IN (9667,9668) ORDER BY lcsc`,
           )
           .all(),
       ).toEqual([
         { stock: 10500, in_stock: 1 },
-        { stock: null, in_stock: 0 },
         { stock: 0, in_stock: 0 },
       ])
   } finally {
@@ -142,34 +121,97 @@ test("renews a 71-hour-old part before a long full scan consumes the run, withou
   }
 })
 
-test("uses the configured lifetime and the last successful check across aliases, not the last failed attempt", async () => {
+test("the configured lifetime and real observations drive urgency across catalog aliases", async () => {
   const f = await fixture()
   try {
-    f.source(1, "Accelerometers", 30)
-    f.source(2, "Gyroscope", 3, "Accelerometers")
-    f.source(3, "Pressure", 13)
-    f.source(4, "Humidity", 6)
+    f.source(1, "Accelerometers", 1)
+    f.source(2, "Gyroscope", 2, "Accelerometers")
+    f.source(3, "Pressure", 20)
+    f.source(4, "Humidity", 3)
     f.db.exec(`UPDATE _jlcsearch_stock_policy SET max_age_seconds=18*3600;
-      UPDATE _jlcsearch_stock_categories SET attempted_at=unixepoch() WHERE subcategory='Pressure';`)
+      INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,category,subcategory)
+      VALUES (2,10,unixepoch()-17*3600,'Switches','Gyroscope'),
+        (3,0,unixepoch()-19*3600,'Switches','Pressure'),
+        (4,4,unixepoch()-14*3600,'Switches','Humidity');
+      UPDATE _jlcsearch_stock_categories SET cycle='in progress',next_page=5 WHERE subcategory='Humidity';`)
+    const plan = await f.execute(CATEGORY_CRAWL_QUERY)
+    expect(plan.map((c) => c.subcategory)).toEqual([
+      "Accelerometers",
+      "Humidity",
+      "Pressure",
+    ])
+    expect(plan.filter((c) => c.oldest_check != null)).toHaveLength(1)
+    expect(plan[1].next_page).toBe(5)
     expect(
-      (await f.execute(DUE_STOCK_QUERY)).map((c) => c.web_subcategory),
-    ).toEqual(["Pressure", "Humidity"])
-    expect(
-      (await f.execute(CATEGORY_CRAWL_QUERY)).map((c) => c.web_subcategory),
-    ).toEqual(["Humidity", "Accelerometers", "Pressure"])
-    f.db.exec(
-      "UPDATE _jlcsearch_stock_categories SET cycle='mid-scan',next_page=3 WHERE subcategory='Accelerometers'",
+      (await f.execute(STOCK_COVERAGE_QUERY))[0].expiring_before_next_run,
+    ).toBe(1)
+  } finally {
+    await f.close()
+  }
+})
+
+test("stock that can wait another run does not starve untouched sources", async () => {
+  const f = await fixture()
+  try {
+    f.source(1, "Slide Switches", 65)
+    insertPart(f.db, 2)
+    f.db.exec(`UPDATE component_catalog SET subcategory='New' WHERE lcsc=2;
+      INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,category,subcategory)
+      VALUES (1,0,unixepoch()-65*3600,'Switches','Slide Switches');`)
+    expect((await f.execute(CATEGORY_CRAWL_QUERY))[0].subcategory).toBe("New")
+    // A verified zero is also due when it would expire by the next run.
+    f.db.exec("UPDATE _jlcsearch_live_stock SET checked_at=checked_at-6*3600")
+    expect((await f.execute(CATEGORY_CRAWL_QUERY))[0].subcategory).toBe(
+      "Slide Switches",
     )
-    expect((await f.execute(CATEGORY_CRAWL_QUERY))[0]).toMatchObject({
-      subcategory: "Accelerometers",
-      next_page: 3,
+  } finally {
+    await f.close()
+  }
+})
+
+test("new aliases share a website request and cannot revive an older cursor", async () => {
+  const f = await fixture()
+  try {
+    insertPart(f.db, 1)
+    insertPart(f.db, 2)
+    f.db.exec("UPDATE component_catalog SET subcategory='Alias' WHERE lcsc=2")
+    let scans = 0
+    await f.run(3, (request) => {
+      if (request.keyword)
+        return Response.json({
+          code: 200,
+          data: {
+            componentPageInfo: {
+              list: [
+                {
+                  componentCode: request.keyword,
+                  firstSortName: "Slide Switches",
+                  secondSortName: "Switches",
+                  componentTypeEn: "Slide Switches",
+                },
+              ],
+            },
+          },
+        })
+      scans++
+      return response(2, [1, 2], 10)
+    })
+    expect(scans).toBe(1)
+    f.db.exec(`UPDATE _jlcsearch_stock_categories SET cycle='old',next_page=8
+      WHERE completed_at=0`)
+    const queue = await f.execute(CATEGORY_CRAWL_QUERY)
+    expect(queue).toHaveLength(1)
+    expect(queue[0]).toMatchObject({
+      next_page: 1,
+      cycle: "",
+      web_subcategory: "Slide Switches",
     })
   } finally {
     await f.close()
   }
 })
 
-test("a full scan does not erase fresh stock from another website category or a priority-only observation", async () => {
+test("a full scan does not erase fresh stock from another website category or an exact lookup", async () => {
   const f = await fixture()
   try {
     f.source(1, "Slide Switches", 12)
@@ -194,151 +236,52 @@ test("a full scan does not erase fresh stock from another website category or a 
   }
 })
 
-test("a failed filtered page resumes independently, retaining the full scan cursor and successful stock", async () => {
+test("the website page limit never traps a cursor or proves absence", async () => {
   const f = await fixture()
   try {
-    f.source(1, "Slide Switches", 40)
+    f.source(1, "Slide Switches", 120)
+    insertPart(f.db, 999)
     f.db.exec(
-      "UPDATE _jlcsearch_stock_categories SET next_page=91,cycle='full',expected_total=12000",
+      `UPDATE _jlcsearch_stock_categories SET cycle='part',next_page=1000,expected_total=101068`,
     )
     const requests: number[] = []
-    const run = () =>
-      refreshDueStock({
-        execute: f.execute,
-        targets: f.targets,
-        maxPages: 3,
-        pagesPerCategory: 2,
-        pause: async () => {},
-        fetchPage: (category, subcategory, page, inStockOnly) =>
-          fetchStockPage(
-            category,
-            subcategory,
-            page,
-            (async () => {
-              requests.push(page)
-              if (requests.length === 2) throw new Error("request timeout")
-              return response(
-                101,
-                page === 1
-                  ? Array.from({ length: 100 }, (_, i) => i + 1)
-                  : [101],
-                7,
-              )
-            }) as unknown as typeof fetch,
-            inStockOnly,
-          ),
-      })
-    expect(await run()).toMatchObject({ pages: 2, failures: 1, checked: 100 })
-    expect(
-      f.db.query("SELECT stock FROM search_index WHERE lcsc=1").get(),
-    ).toEqual({ stock: 7 })
-    expect(
-      f.db.query("SELECT next_page FROM _jlcsearch_stock_refresh").get(),
-    ).toEqual({ next_page: 2 })
-    expect((await run()).pages).toBe(0)
-    f.db.exec("UPDATE _jlcsearch_stock_refresh SET retry_after=0")
-    expect(await run()).toMatchObject({ pages: 1, failures: 0, checked: 1 })
-    expect(requests).toEqual([1, 2, 2])
-    expect((await run()).pages).toBe(0)
-    expect((await f.execute(CATEGORY_CRAWL_QUERY))[0]).toMatchObject({
-      next_page: 91,
-      cycle: "full",
-      expected_total: 12000,
+    await f.run(2, (request) => {
+      requests.push(request.currentPage)
+      return response(
+        101068,
+        Array.from({ length: 100 }, (_, i) => i + 1),
+        6,
+      )
     })
-  } finally {
-    await f.close()
-  }
-})
-
-test("switches a large source to filtered page one across a budget boundary and checks it again after 24 hours", async () => {
-  const f = await fixture()
-  try {
-    f.source(1, "Slide Switches", 30)
-    const calls: Array<[number, number | undefined]> = []
-    const run = () =>
-      refreshDueStock({
-        execute: f.execute,
-        targets: f.targets,
-        maxPages: 1,
-        pagesPerCategory: 1,
-        fetchPage: (c, s, p, filtered) =>
-          fetchStockPage(
-            c,
-            s,
-            p,
-            (async (_url, init) => {
-              const body = JSON.parse(String(init?.body))
-              calls.push([body.currentPage, body.startStockNumber])
-              return body.startStockNumber === 1
-                ? response(1, [1], 50)
-                : response(
-                    1001,
-                    Array.from({ length: 100 }, (_, i) => i + 1),
-                    0,
-                  )
-            }) as typeof fetch,
-            filtered,
-          ),
-      })
-    expect((await run()).checked).toBe(100)
-    expect((await f.execute(DUE_STOCK_QUERY))[0]).toMatchObject({
-      next_page: 1,
-      in_stock_only: 1,
+    expect(requests).toEqual([1000])
+    expect(await f.report.json()).toMatchObject({
+      pages: 1,
+      truncatedCategories: 1,
     })
-    expect((await run()).checked).toBe(1)
-    expect((await run()).pages).toBe(0)
+    expect(
+      f.db
+        .query(
+          "SELECT next_page,cycle,completed_at < unixepoch()-72*3600 AS old FROM _jlcsearch_stock_categories",
+        )
+        .get(),
+    ).toEqual({ next_page: 1, cycle: "", old: 1 })
+    expect(
+      f.db.query("SELECT stock FROM search_index WHERE lcsc=999").get(),
+    ).toEqual({ stock: 2184 })
+    // Recover a cursor previously stranded on the first unavailable page.
     f.db.exec(
-      "UPDATE _jlcsearch_stock_refresh SET started_at=unixepoch()-86400",
+      "UPDATE _jlcsearch_stock_categories SET cycle='old',next_page=1001,expected_total=101068",
     )
-    expect((await run()).checked).toBe(1)
-    expect(calls).toEqual([
-      [1, undefined],
-      [1, 1],
-      [1, 1],
-    ])
-    expect(
-      f.db.query("SELECT stock FROM search_index WHERE lcsc=1").get(),
-    ).toEqual({ stock: 50 })
-  } finally {
-    await f.close()
-  }
-})
-
-test("an empty filtered category cannot infer absence or satisfy a full crawl", async () => {
-  const f = await fixture()
-  try {
-    f.source(1, "Slide Switches", 50)
-    f.db.exec(
-      "UPDATE _jlcsearch_stock_categories SET expected_total=13000, next_page=11, cycle='full'",
-    )
-    const empty = (async () => response(0, [])) as unknown as typeof fetch
-    await refreshDueStock({
-      execute: f.execute,
-      targets: f.targets,
-      maxPages: 1,
-      pagesPerCategory: 1,
-      fetchPage: (a, b, p, filtered) =>
-        fetchStockPage(a, b, p, empty, filtered),
+    await f.run(1, (request) => {
+      requests.push(request.currentPage)
+      return response(
+        101068,
+        Array.from({ length: 100 }, (_, i) => i + 1),
+        8,
+      )
     })
-    expect(await f.execute(DUE_STOCK_QUERY)).toHaveLength(0)
-    expect(f.db.query("SELECT stock FROM component_catalog").get()).toEqual({
-      stock: 2184,
-    })
-    expect(
-      f.db.query("SELECT * FROM _jlcsearch_live_stock").all(),
-    ).toHaveLength(0)
-    await expect(
-      fetchStockPage("Switches", "Slide Switches", 1, empty),
-    ).rejects.toThrow("Incomplete")
-    await expect(
-      fetchStockPage(
-        "Switches",
-        "Slide Switches",
-        1,
-        (async () => response(1, [1], 0)) as unknown as typeof fetch,
-        true,
-      ),
-    ).rejects.toThrow("No valid")
+    expect(requests).toEqual([1000, 1])
+    expect((await f.execute(CATEGORY_CRAWL_QUERY))[0].next_page).toBe(2)
   } finally {
     await f.close()
   }
@@ -364,10 +307,8 @@ test("a full scan timeout charges only attempted pages and leaves room for the n
     ).rejects.toThrow("1 stock categories")
     expect(visited).toEqual(["Broken", "Slide Switches"])
     expect(
-      (await f.execute(CATEGORY_CRAWL_QUERY)).find(
-        (c) => c.subcategory === "Broken",
-      )?.web_subcategory,
-    ).toBe("Broken")
+      (await f.execute(CATEGORY_CRAWL_QUERY)).map((c) => c.web_subcategory),
+    ).toEqual(["Slide Switches"])
     expect(await f.report.json()).toMatchObject({
       pages: 2,
       failures: 1,

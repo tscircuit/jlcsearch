@@ -32,11 +32,15 @@ test("category listings read the category index, not every catalog row", async (
         (2, 'Resistors', 'Chip Resistor', '0402', 5),
         (3, 'Resistors', 'Resistor Networks', '0603', 0),
         (4, 'Capacitors', 'MLCC', '0402', 7),
-        (5, NULL, NULL, NULL, 1);
-      CREATE TABLE _jlcsearch_stock_categories (category TEXT, subcategory TEXT,
-        next_page INTEGER, cycle TEXT, expected_total INTEGER, consistent INTEGER,
-        web_category TEXT, web_subcategory TEXT, attempted_at INTEGER,
-        completed_at INTEGER, PRIMARY KEY (category, subcategory));`)
+        (5, NULL, NULL, NULL, 1);`)
+    sqlite.exec(
+      await Bun.file(
+        new URL(
+          "../../cf-proxy/migrations/0017_live_stock.sql",
+          import.meta.url,
+        ),
+      ).text(),
+    )
     const run = async (params: Record<string, string>) => {
       queries.length = 0
       const result = await getD1Handler("/categories/list")!(
@@ -72,9 +76,11 @@ test("category listings read the category index, not every catalog row", async (
     )
 
     // The hourly stock crawl starts with the same distinct category pairs.
-    expect(
-      explain(sqlite, CATEGORY_CRAWL_QUERY.replace(/;\s*$/, "")),
-    ).toContain(`component_catalog USING COVERING INDEX ${CATEGORY_INDEX}`)
+    const plan = explain(sqlite, CATEGORY_CRAWL_QUERY.replace(/;\s*$/, ""))
+    expect(plan).toContain(
+      `component_catalog USING COVERING INDEX ${CATEGORY_INDEX}`,
+    )
+    expect(plan).toContain("idx_live_stock_expiry")
   } finally {
     await db.destroy()
   }

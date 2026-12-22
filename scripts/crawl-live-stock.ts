@@ -9,8 +9,11 @@ import {
   createStockSyncBatchSql,
   stockSyncTargetsFromSchema,
 } from "./generate-stock-sync-sql"
-import { type LiveStockRow, sqlString } from "./live-stock-policy"
-import { observationBatchSql, refreshDueStock } from "./refresh-due-stock"
+import {
+  type LiveStockRow,
+  livePriceUpdateSql,
+  sqlString,
+} from "./live-stock-policy"
 import {
   DEFAULT_STOCK_CLEANUP_MAX_PAGES,
   expireUnverifiedStock,
@@ -20,6 +23,10 @@ export { expireUnverifiedStock } from "./expire-unverified-stock"
 
 const ENDPOINT =
   "https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList/v2"
+// JLCPCB returns a null page beyond its first 100,000 results.
+const MAX_WEBSITE_PAGE = 1000
+const CRAWL_INTERVAL_SECONDS = 3600
+
 export interface StockCategory {
   category: string
   subcategory: string
@@ -37,8 +44,8 @@ export async function resolveStockCategory(
   execute: Execute,
   fetcher: typeof fetch = fetch,
 ): Promise<StockCategory> {
-  // A failed full scan needs a fresh mapping on its next visit. Keep its
-  // last known mapping available to the independent priority pass meanwhile.
+  // Retain the website key for alias grouping while a failed scan backs off.
+  // Recheck its mapping when it is scheduled again.
   if (c.web_category && c.web_subcategory && (c.cycle || c.consistent !== 0))
     return c
   const samples: Array<{ lcsc: number }> =
@@ -94,7 +101,6 @@ export async function fetchCatalogPage(
   subcategory: string,
   page: number,
   fetcher: typeof fetch = fetch,
-  inStockOnly = false,
 ) {
   if (
     !category.trim() ||
@@ -110,7 +116,6 @@ export async function fetchCatalogPage(
     body: JSON.stringify({
       currentPage: page,
       pageSize: 100,
-      ...(inStockOnly && { startStockNumber: 1 }),
       keyword: "",
       firstSortName: category,
       secondSortName: subcategory,
@@ -128,7 +133,7 @@ export async function fetchCatalogPage(
   if (
     body.code !== 200 ||
     !Number.isSafeInteger(info?.total) ||
-    info.total < (inStockOnly ? 0 : 1) ||
+    info.total <= 0 ||
     !Array.isArray(info.list) ||
     info.list.length > 100
   )
@@ -150,15 +155,8 @@ export async function fetchStockPage(
   subcategory: string,
   page: number,
   fetcher: typeof fetch = fetch,
-  inStockOnly = false,
 ) {
-  const info = await fetchCatalogPage(
-    category,
-    subcategory,
-    page,
-    fetcher,
-    inStockOnly,
-  )
+  const info = await fetchCatalogPage(category, subcategory, page, fetcher)
   const distinct = new Map<number, LiveStockRow>()
   let duplicateRows = 0
   let rejectedRows = 0
@@ -172,7 +170,7 @@ export async function fetchStockPage(
       product?.componentTypeEn !== subcategory ||
       !Number.isSafeInteger(lcsc) ||
       !Number.isSafeInteger(product.stockCount) ||
-      product.stockCount < (inStockOnly ? 1 : 0)
+      product.stockCount < 0
     ) {
       rejectedRows++
       continue
@@ -203,22 +201,36 @@ export async function fetchStockPage(
 const predicate = (c: StockCategory) =>
   `category=${sqlString(c.category)} AND subcategory=${sqlString(c.subcategory)}`
 
-// Resume a single full scan per website category. Otherwise keep the most
-// recently visited alias as its owner, so another alias cannot jump the queue.
-export const CATEGORY_CRAWL_QUERY = `SELECT * FROM (
+const expiringBeforeNextRun = `live.expired = 0 AND live.observed_stock IS NOT NULL
+  AND live.checked_at BETWEEN unixepoch() - policy.max_age_seconds
+    AND unixepoch() - policy.max_age_seconds + ${CRAWL_INTERVAL_SECONDS}`
+
+// Keep one position per website category. Only observations that cannot
+// wait for the next hourly run interrupt the oldest-first rotation.
+export const CATEGORY_CRAWL_QUERY = `SELECT queue.*, due.oldest_check FROM (
 SELECT c.category, c.subcategory,
   COALESCE(p.next_page, 1) AS next_page, COALESCE(p.cycle, '') AS cycle,
   p.expected_total, COALESCE(p.consistent, 1) AS consistent, p.web_category, p.web_subcategory,
   MAX(COALESCE(p.completed_at, 0), COALESCE(p.attempted_at, 0)) AS last_visit,
   ROW_NUMBER() OVER (PARTITION BY p.web_category, p.web_subcategory
-    ORDER BY (p.cycle != '') DESC, MAX(p.completed_at, p.attempted_at) DESC,
+    ORDER BY MAX(p.completed_at, p.attempted_at) DESC, (p.cycle != '') DESC,
       c.category, c.subcategory) AS alias_rank
 FROM (SELECT DISTINCT category, subcategory FROM component_catalog
   WHERE category IS NOT NULL AND category != '' AND subcategory IS NOT NULL AND subcategory != '') AS c
 LEFT JOIN _jlcsearch_stock_categories AS p
   ON p.category=c.category AND p.subcategory=c.subcategory
-) WHERE web_category IS NULL OR web_subcategory IS NULL OR alias_rank=1
-ORDER BY (cycle != '') DESC, last_visit, category, subcategory;`
+) AS queue
+LEFT JOIN (
+  SELECT mapping.web_category, mapping.web_subcategory, MIN(live.checked_at) AS oldest_check
+  FROM _jlcsearch_stock_policy AS policy
+  CROSS JOIN _jlcsearch_live_stock AS live
+  JOIN _jlcsearch_stock_categories AS mapping USING (category, subcategory)
+  WHERE policy.id=1 AND ${expiringBeforeNextRun}
+  GROUP BY mapping.web_category, mapping.web_subcategory
+) AS due USING (web_category, web_subcategory)
+WHERE (web_category IS NULL OR web_subcategory IS NULL OR alias_rank=1)
+  AND (cycle != '' OR consistent != 0 OR last_visit <= unixepoch() - ${CRAWL_INTERVAL_SECONDS})
+ORDER BY oldest_check IS NULL, oldest_check, (cycle != '') DESC, last_visit, category, subcategory;`
 
 export async function crawlCategory({
   category: c,
@@ -239,10 +251,12 @@ export async function crawlCategory({
 }) {
   if (!Number.isSafeInteger(maxPages) || maxPages < 1)
     throw new Error("Invalid page budget")
-  let page = c.next_page
-  const cycle = c.cycle || randomUUID()
-  let total = c.expected_total
-  let consistent = c.consistent ?? 1
+  // Older runs could leave a cursor on a permanently unreachable page.
+  const resume = c.next_page <= MAX_WEBSITE_PAGE
+  let page = resume ? c.next_page : 1
+  const cycle = (resume && c.cycle) || randomUUID()
+  let total = resume ? c.expected_total : null
+  let consistent = page === 1 ? 1 : (c.consistent ?? 1)
   let pages = 0
   let checked = 0
   let duplicateRows = 0
@@ -251,7 +265,11 @@ export async function crawlCategory({
   let batch: LiveStockRow[] = []
   const flush = async () => {
     if (!batch.length) return
-    await execute(`${observationBatchSql(batch, targets)}
+    // Page order can change while the total stays constant. Apply the last
+    // valid quantity once, then let the distinct-count check reject coverage.
+    const distinct = [...new Map(batch.map((row) => [row.lcsc, row])).values()]
+    await execute(`${createStockSyncBatchSql(distinct, targets, true)}
+      ${livePriceUpdateSql(batch)}
       INSERT INTO _jlcsearch_stock_categories
         (category, subcategory, next_page, cycle, expected_total, attempted_at, consistent, web_category, web_subcategory)
       VALUES (${sqlString(c.category)},${sqlString(c.subcategory)},${page},${sqlString(cycle)},${total},${now()},${consistent},${sqlString(c.web_category)},${sqlString(c.web_subcategory)})
@@ -261,7 +279,7 @@ export async function crawlCategory({
         web_category=excluded.web_category, web_subcategory=excluded.web_subcategory;`)
     batch = []
   }
-  while (pages < maxPages) {
+  while (pages < maxPages && page <= MAX_WEBSITE_PAGE) {
     onPageAttempt?.()
     const result = await fetchStockPage(
       c.web_category || c.category,
@@ -299,27 +317,30 @@ export async function crawlCategory({
     page++
     complete = (page - 1) * 100 >= total
     if (batch.length >= 1000 || complete) await flush()
-    if (complete) break
+    if (complete || page > MAX_WEBSITE_PAGE) break
     await Bun.sleep(250)
   }
   await flush()
+  const truncated = !complete && page > MAX_WEBSITE_PAGE
+  if (truncated)
+    console.warn(
+      `${c.category}/${c.subcategory}: reached the JLCPCB page limit (${total} advertised parts)`,
+    )
   if (complete) {
     const [{ count }] = await execute(
       `SELECT COUNT(*) AS count FROM _jlcsearch_live_stock WHERE ${predicate(c)} AND seen_cycle=${sqlString(cycle)};`,
     )
-    if (count !== total || !consistent) {
-      await execute(
-        `UPDATE _jlcsearch_stock_categories SET next_page=1, cycle='', expected_total=NULL, consistent=1 WHERE ${predicate(c)};`,
-      )
-      return {
-        pages,
-        checked,
-        duplicateRows,
-        rejectedRows,
-        complete: false,
-        restarted: true,
-      }
-    }
+    if (count !== total) consistent = 0
+  }
+  // Partial coverage can update observations but never prove absence.
+  const restarted = truncated || (complete && !consistent)
+  if (restarted) {
+    await execute(
+      `UPDATE _jlcsearch_stock_categories SET next_page=1, cycle='', expected_total=NULL, consistent=1 WHERE ${predicate(c)};`,
+    )
+    complete = false
+  }
+  if (complete) {
     // Only a complete, duplicate-free scan can establish missing parts. Keep
     // their metadata and publish unknown rather than inventing zero stock.
     const source =
@@ -328,10 +349,8 @@ export async function crawlCategory({
           FROM _jlcsearch_stock_categories WHERE web_category=${sqlString(c.web_category)}
           AND web_subcategory=${sqlString(c.web_subcategory)})`
         : predicate(c)
-    // A catalog label can disagree with JLCPCB (for example a magnetic
-    // sensor listed under accelerometers). Reconcile live rows only against
-    // their own full-scan source. Exact and priority-only observations without
-    // full-scan membership still expire at their original verification time.
+    // Catalog labels can disagree with JLCPCB. Only reconcile observations
+    // from this source. Exact lookups without a source expire normally.
     while (true) {
       const missing: { lcsc: number }[] = await execute(`SELECT lcsc FROM (
         SELECT lcsc FROM component_catalog AS part WHERE ${source}
@@ -364,7 +383,8 @@ export async function crawlCategory({
     duplicateRows,
     rejectedRows,
     complete,
-    restarted: false,
+    truncated,
+    restarted,
   }
 }
 
@@ -393,13 +413,14 @@ export async function expireLiveStock(
 
 export const STOCK_COVERAGE_QUERY = `SELECT
   COUNT(*) AS catalog_parts,
-  COUNT(o.lcsc) AS ever_checked,
-  COUNT(CASE WHEN o.checked_at >= unixepoch() - 86400 THEN 1 END) AS checked_within_24h,
-  COUNT(CASE WHEN o.checked_at >= unixepoch() - 172800 THEN 1 END) AS checked_within_48h,
-  COUNT(CASE WHEN o.checked_at >= unixepoch() - p.max_age_seconds THEN 1 END) AS within_freshness_limit,
-  p.grace_until, p.max_age_seconds
-FROM component_catalog AS c LEFT JOIN _jlcsearch_live_stock AS o ON o.lcsc=c.lcsc
-CROSS JOIN _jlcsearch_stock_policy AS p WHERE p.id=1;`
+  COUNT(live.lcsc) AS ever_checked,
+  COUNT(CASE WHEN live.checked_at >= unixepoch() - 86400 THEN 1 END) AS checked_within_24h,
+  COUNT(CASE WHEN live.checked_at >= unixepoch() - 172800 THEN 1 END) AS checked_within_48h,
+  COUNT(CASE WHEN live.checked_at >= unixepoch() - policy.max_age_seconds THEN 1 END) AS within_freshness_limit,
+  COUNT(CASE WHEN ${expiringBeforeNextRun} THEN 1 END) AS expiring_before_next_run,
+  policy.grace_until, policy.max_age_seconds
+FROM component_catalog AS c LEFT JOIN _jlcsearch_live_stock AS live ON live.lcsc=c.lcsc
+CROSS JOIN _jlcsearch_stock_policy AS policy WHERE policy.id=1;`
 
 export async function remoteExecute(sql: string): Promise<any[]> {
   const cfDirectory = path.resolve(import.meta.dir, "../cf-proxy")
@@ -602,22 +623,28 @@ export async function runLiveStockCrawl({
         ),
       )
     : 0
-  const categories: StockCategory[] = await execute(CATEGORY_CRAWL_QUERY)
-  // Spend at most half of the same hourly budget on the shorter pass.
-  // Full scans retain at least half, including when every source is overdue.
-  const refresh = await refreshDueStock({
-    execute,
-    targets,
-    maxPages: Math.floor(maxPages / 2),
-    pagesPerCategory,
-    fetchPage: (category, subcategory, page, inStockOnly) =>
-      fetchStockPage(category, subcategory, page, fetcher, inStockOnly),
-  })
-  let { pages, checked, failures, duplicateRows, rejectedRows } = refresh
+  const categories: (StockCategory & { oldest_check: number | null })[] =
+    await execute(CATEGORY_CRAWL_QUERY)
+  const dueCategories = categories.filter((c) => c.oldest_check != null).length
+  let remainingDue = dueCategories
+  let pages = 0
+  let checked = 0
+  let failures = 0
+  let duplicateRows = 0
+  let rejectedRows = 0
+  let truncatedCategories = 0
   let consecutiveFailures = 0
   const visited = new Set<string>()
   for (const category of categories) {
     if (pages >= maxPages || consecutiveFailures >= 3) break
+    // Split the remaining budget among sources at risk. Small scans return
+    // their unused share immediately. Ordinary rotation gets the balance.
+    const remaining = maxPages - pages
+    let allowance = remaining
+    if (category.oldest_check != null) {
+      allowance = Math.ceil(remaining / remainingDue)
+      remainingDue--
+    }
     let attempts = 0
     try {
       const resolved = await resolveStockCategory(category, execute, fetcher)
@@ -641,13 +668,14 @@ export async function runLiveStockCrawl({
         category: resolved,
         execute,
         targets,
-        maxPages: Math.min(pagesPerCategory, maxPages - pages),
+        maxPages: Math.min(pagesPerCategory, allowance),
         fetcher,
         onPageAttempt: () => {
           attempts++
         },
       })
       consecutiveFailures = 0
+      if (result.truncated) truncatedCategories++
       pages += result.pages
       checked += result.checked
       duplicateRows += result.duplicateRows
@@ -664,8 +692,8 @@ export async function runLiveStockCrawl({
       )
       // Retain its cursor but stop prioritizing a failing scan. On resuming,
       // it can update quantities but cannot infer missing parts in this pass.
-      await execute(`INSERT INTO _jlcsearch_stock_categories (category, subcategory, attempted_at)
-        VALUES (${sqlString(category.category)},${sqlString(category.subcategory)},unixepoch())
+      await execute(`INSERT INTO _jlcsearch_stock_categories (category, subcategory, attempted_at,consistent)
+        VALUES (${sqlString(category.category)},${sqlString(category.subcategory)},unixepoch(),0)
         ON CONFLICT(category, subcategory) DO UPDATE SET attempted_at=excluded.attempted_at, cycle='', consistent=0;`)
     }
   }
@@ -673,7 +701,8 @@ export async function runLiveStockCrawl({
   const report = {
     pages,
     checked,
-    priorityRefresh: refresh,
+    dueCategories,
+    truncatedCategories,
     expired,
     unverifiedExpired,
     cleanup: {
