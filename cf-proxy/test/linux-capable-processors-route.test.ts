@@ -172,6 +172,8 @@ describe("Linux-capable Processors route", () => {
             {
               ...processor,
               in_stock: true,
+              is_stock_stale: false,
+              stock_checked_at: null,
               is_basic: false,
               is_preferred: true,
             },
@@ -187,9 +189,9 @@ describe("Linux-capable Processors route", () => {
       })
 
       const partsQuery = compiledQueries.find((query) =>
-        query.sql.startsWith('SELECT * FROM "linux_capable_processor"'),
+        query.sql.includes('SELECT * FROM "linux_capable_processor"'),
       )
-      expect(partsQuery?.sql).toBe(
+      expect(partsQuery?.sql).toContain(
         'SELECT * FROM "linux_capable_processor" WHERE "package" = ? AND "manufacturer" = ? AND "chip_family" = ? AND "architecture" = ? AND "cpu_core" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
       )
       expect(partsQuery?.parameters).toEqual([
@@ -205,9 +207,9 @@ describe("Linux-capable Processors route", () => {
       compiledQueries.length = 0
       await handler!(db, { architecture: "All", manufacturer: "" })
       const unfilteredQuery = compiledQueries.find((query) =>
-        query.sql.startsWith('SELECT * FROM "linux_capable_processor"'),
+        query.sql.includes('SELECT * FROM "linux_capable_processor"'),
       )
-      expect(unfilteredQuery?.sql).toBe(
+      expect(unfilteredQuery?.sql).toContain(
         'SELECT * FROM "linux_capable_processor" ORDER BY stock DESC LIMIT 100',
       )
       expect(unfilteredQuery?.parameters).toEqual([])
@@ -228,7 +230,7 @@ describe("Linux-capable Processors route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.startsWith('SELECT * FROM "linux_capable_processor"')) {
+            if (sql.includes('SELECT * FROM "linux_capable_processor"')) {
               partsQueries.push({ sql, parameters })
             }
             return {
@@ -280,6 +282,8 @@ describe("Linux-capable Processors route", () => {
           {
             ...processor,
             in_stock: true,
+            is_stock_stale: false,
+            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

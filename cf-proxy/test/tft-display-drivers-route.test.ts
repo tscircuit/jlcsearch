@@ -159,6 +159,8 @@ describe("TFT display driver route", () => {
           is_basic: false,
           is_preferred: true,
           stock: 604,
+          is_stock_stale: false,
+          stock_checked_at: null,
           price1: 5.845714286,
           attributes: '{"Interface":"8080/6800"}',
         },

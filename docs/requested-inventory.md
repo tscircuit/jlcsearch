@@ -4,8 +4,9 @@ Exact searches such as `/api/search?q=C7519` bypass the cache and enroll parts
 for 30 days, including misses. Each hourly run checks up to 300 parts, oldest
 attempts first. After six hours, exact lookups prefer a newer live check.
 
-Zero means sold out. A confirmed absence clears stock to `null`.
-Timeouts keep the last count and check time.
+Stock results always include `is_stock_stale` and `stock_checked_at` (UTC or
+`null` without a matching check). Zero means sold out. A confirmed absence
+clears stock to `null`. Timeouts keep the last count and check time.
 Broad search includes only positive counts, including stale ones.
 
 ## Staff price refresh

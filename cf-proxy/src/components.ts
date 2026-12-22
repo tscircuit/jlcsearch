@@ -1,6 +1,7 @@
 import type { Kysely } from "kysely"
 import type { DB } from "./db/types"
 import { searchIndex } from "./search"
+import type { StockFreshness } from "./stock-freshness"
 
 export interface ComponentCatalogQueryParams {
   subcategory_name?: string
@@ -14,19 +15,21 @@ export async function queryComponentCatalog(
   db: Kysely<DB>,
   params: ComponentCatalogQueryParams,
 ): Promise<
-  Array<{
-    lcsc: number | null
-    category: string | null
-    subcategory: string | null
-    mfr: string | null
-    package: string | null
-    basic: number | null
-    preferred: number | null
-    description: string | null
-    stock: number | null
-    price: string | null
-    extra: string | null
-  }>
+  Array<
+    StockFreshness & {
+      lcsc: number | null
+      category: string | null
+      subcategory: string | null
+      mfr: string | null
+      package: string | null
+      basic: number | null
+      preferred: number | null
+      description: string | null
+      stock: number | null
+      price: string | null
+      extra: string | null
+    }
+  >
 > {
   const rows = await searchIndex(db, {
     q: params.search,

@@ -122,6 +122,8 @@ describe("search API contract against seeded D1", () => {
           package: "LQFP-64",
           description: "ARM microcontroller",
           stock: 50,
+          is_stock_stale: false,
+          stock_checked_at: null,
           price: 2.5,
           is_basic: false,
           is_preferred: true,

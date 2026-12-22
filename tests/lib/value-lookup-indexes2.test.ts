@@ -76,8 +76,10 @@ test("value lookups and footprint counts are answered from indexes", async () =>
       const lookup = await run(path, params)
       expect(Object.values(lookup.data)[0]).toMatchObject([{ lcsc }])
       expect(lookup.plans).toHaveLength(1)
-      expect(lookup.plans[0]).toStartWith("SEARCH ")
-      expect(lookup.plans[0]).toContain(`USING INDEX ${index}`)
+      expect(lookup.plans[0]).toMatch(
+        new RegExp(`SEARCH \\w+ USING INDEX ${index}\\b`),
+      )
+      expect(lookup.plans[0]).toContain("SEARCH live USING INTEGER PRIMARY KEY")
     }
   } finally {
     await db.destroy()

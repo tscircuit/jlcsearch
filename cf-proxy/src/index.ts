@@ -25,6 +25,7 @@ import {
   requestStock,
 } from "./requested-stock"
 import { normalizeSearchCacheUrl } from "./search-cache"
+import { stockFields } from "./stock-freshness"
 
 export interface Env {
   CACHE_KV: KVNamespace
@@ -703,7 +704,7 @@ async function handleD1Search(
           is_basic: Boolean(row.basic),
           is_preferred: Boolean(row.preferred),
           description: row.description ?? "",
-          stock: verified ? verified.stock : row.stock,
+          ...stockFields(verified ?? row),
           price:
             verified?.price ??
             row.price1 ??
@@ -847,9 +848,6 @@ async function handleD1ComponentsList(
         : verified
     // Preserve catalog classification and prefer verified website price tiers.
     if (verified) {
-      for (const row of rows) {
-        row.stock = verified.stock
-      }
       if (
         !rows.length &&
         !params.package &&
@@ -874,7 +872,7 @@ async function handleD1ComponentsList(
         mfr: row.mfr ?? "",
         package: row.package ?? "",
         description: row.description ?? "",
-        stock: row.stock,
+        ...stockFields(verified ?? row),
         price: websitePrice?.price_tiers ?? row.price ?? "",
         ...(websitePrice?.price_tiers
           ? {
