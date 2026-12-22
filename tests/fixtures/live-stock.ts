@@ -1,13 +1,18 @@
+import { readFileSync } from "node:fs"
 import { Database } from "bun:sqlite"
 import type { Execute } from "../../scripts/crawl-live-stock"
 
+export const setupLiveStock = (db: Database) =>
+  db.exec(
+    readFileSync(
+      new URL("../../cf-proxy/migrations/0017_live_stock.sql", import.meta.url),
+      "utf8",
+    ),
+  )
+
 export async function stockDatabase() {
   const db = new Database(":memory:")
-  db.exec(
-    await Bun.file(
-      new URL("../../cf-proxy/migrations/0017_live_stock.sql", import.meta.url),
-    ).text(),
-  )
+  setupLiveStock(db)
   db.exec(
     await Bun.file(
       new URL(

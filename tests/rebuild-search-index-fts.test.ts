@@ -1,3 +1,4 @@
+import { setupLiveStock } from "./fixtures/live-stock"
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import {
@@ -44,6 +45,7 @@ const fixture = () => {
     { mode: 0o755 },
   )
   const db = new Database(dbPath)
+  setupLiveStock(db)
   db.exec(`CREATE TABLE search_index (
     lcsc INTEGER, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
     price TEXT, price1 REAL, basic INTEGER, preferred INTEGER, category TEXT,

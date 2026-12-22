@@ -23,7 +23,7 @@ describe.each([
               if (sql.includes('CAST("manufacturer" AS TEXT) AS value')) {
                 return { results: [{ value: "Raspberry Pi" }], meta: {} }
               }
-              if (sql.startsWith('SELECT * FROM "microcontroller"')) {
+              if (sql.includes('SELECT * FROM "microcontroller"')) {
                 queries.push({ sql, parameters })
                 return {
                   results: [

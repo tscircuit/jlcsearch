@@ -428,6 +428,9 @@ const renderCell = (
 ): string => {
   if (column === "stock" && (value === null || value === undefined))
     return "Unknown"
+  if (column === "stock" && row.is_stock_stale) {
+    return `${escapeHtml(formatCount(value))} <span class="text-amber-700" title="Last checked ${escapeHtml(row.stock_checked_at)}">Stale</span>`
+  }
   if (value === null || value === undefined || value === "") return ""
   if (column === "attributes") {
     const rawValue = String(value)
@@ -453,7 +456,9 @@ const renderCell = (
 const renderTable = (rows: unknown[]): string => {
   if (rows.length === 0) return ""
   const firstRow = rows[0] as Record<string, unknown>
-  const columns = Object.keys(firstRow)
+  const columns = Object.keys(firstRow).filter(
+    (column) => column !== "is_stock_stale" && column !== "stock_checked_at",
+  )
   // ALTER TABLE appends fields after attributes; keep CPU specs together.
   if (columns.includes("cpu_core_count") && columns.includes("cpu_core")) {
     const specificationColumns = [

@@ -388,24 +388,20 @@ export async function crawlCategory({
   }
 }
 
-export async function expireLiveStock(
-  execute: Execute,
-  targets: StockSyncTarget[],
-  maxBatches = 100,
-) {
+export async function markStaleStock(execute: Execute, maxBatches = 100) {
+  const stale = `expired=0 AND checked_at < unixepoch() -
+    (SELECT max_age_seconds FROM _jlcsearch_stock_policy WHERE id=1)`
   let expired = 0
   for (let i = 0; i < maxBatches; i++) {
     const rows: { lcsc: number }[] =
       await execute(`SELECT lcsc FROM _jlcsearch_live_stock
-      WHERE expired=0 AND checked_at < unixepoch() - (SELECT max_age_seconds FROM _jlcsearch_stock_policy WHERE id=1)
+      WHERE ${stale}
       ORDER BY checked_at, lcsc LIMIT 1000;`)
     if (!rows.length) break
-    await execute(`${createStockSyncBatchSql(
-      rows.map((row) => ({ ...row, stock: null })),
-      targets,
-      true,
-    )}
-      UPDATE _jlcsearch_live_stock SET expired=1 WHERE lcsc IN (${rows.map((row) => row.lcsc).join(",")});`)
+    // Leave the published quantity in place. An exact refresh may have
+    // verified the part between the read and this write.
+    await execute(`UPDATE _jlcsearch_live_stock SET expired=1
+      WHERE lcsc IN (${rows.map((row) => row.lcsc).join(",")}) AND ${stale};`)
     expired += rows.length
   }
   return expired
@@ -611,7 +607,7 @@ export async function runLiveStockCrawl({
     }
   }
   const expired = await runCleanup("expired_stock", () =>
-    expireLiveStock(execute, targets),
+    markStaleStock(execute),
   )
   const unverifiedExpired = cleanupMaxPages
     ? await runCleanup("unverified_stock", async () =>

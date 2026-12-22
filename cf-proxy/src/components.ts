@@ -24,6 +24,7 @@ export async function queryComponentCatalog(
     preferred: number | null
     description: string | null
     stock: number | null
+    stale_checked_at?: number | null
     price: string | null
     extra: string | null
   }>

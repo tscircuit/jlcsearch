@@ -1,6 +1,7 @@
 import type { Kysely } from "kysely"
 import type { CacheService } from "./cache-service"
 import type { DB } from "./db/types"
+import { staleStockCheckedAt, staleStockFields } from "./stock-freshness"
 import {
   createDisplayDriverMaxResolutionResolver,
   getDisplayDriverMaxResolutionOptions,
@@ -88,6 +89,7 @@ const getMicrocontrollerListHandler = (
     let query = db
       .selectFrom("microcontroller")
       .selectAll()
+      .select(staleStockCheckedAt("microcontroller").as("stale_checked_at"))
       .limit(100)
       .orderBy("stock", "desc")
 
@@ -170,7 +172,8 @@ const getMicrocontrollerListHandler = (
           has_spi: Boolean(m.has_spi),
           has_can: Boolean(m.has_can),
           has_usb: Boolean(m.has_usb),
-          stock: m.stock ?? 0,
+          stock: m.stock,
+          ...staleStockFields(m.stale_checked_at),
           price1: m.price1 ?? 0,
         })),
       },
@@ -183,6 +186,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
     let query = db
       .selectFrom("analog_multiplexer")
       .selectAll()
+      .select(staleStockCheckedAt("analog_multiplexer").as("stale_checked_at"))
       .where("num_channels", "<=", 2)
       .limit(100)
       .orderBy("stock", "desc")
@@ -241,7 +245,8 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
           has_i2c: Boolean(m.has_i2c),
           has_parallel_interface: Boolean(m.has_parallel_interface),
           channel_type: m.channel_type ?? "",
-          stock: m.stock ?? 0,
+          stock: m.stock,
+          ...staleStockFields(m.stale_checked_at),
           price1: m.price1 ?? 0,
         })),
       },
@@ -269,6 +274,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         "price",
         "subcategory",
       ])
+      .select(staleStockCheckedAt("component_catalog").as("stale_checked_at"))
       .where("stock", ">", 0)
       .where("subcategory", "in", [...MICROPHONE_SUBCATEGORIES])
       .orderBy("stock", "desc")
@@ -311,7 +317,8 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
             package: m.package ?? "",
             microphone_type: m.subcategory ?? "",
             description: m.description ?? "",
-            stock: m.stock ?? 0,
+            stock: m.stock,
+            ...staleStockFields(m.stale_checked_at),
             price1: extractSmallQuantityPrice(m.price),
           }))
           .filter((m) => m.lcsc !== 0 && m.package !== ""),
@@ -332,6 +339,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         "preferred",
         "extra",
       ])
+      .select(staleStockCheckedAt("component_catalog").as("stale_checked_at"))
       .where("stock", ">", 0)
       .where("subcategory", "=", LCD_DRIVER_SUBCATEGORY)
       .orderBy("stock", "desc")
@@ -392,7 +400,8 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
             description: driver.description ?? "",
             is_basic: Boolean(driver.basic),
             is_preferred: Boolean(driver.preferred),
-            stock: driver.stock ?? 0,
+            stock: driver.stock,
+            ...staleStockFields(driver.stale_checked_at),
             price1: extractSmallQuantityPrice(driver.price),
             attributes: extractAttributes(driver.extra),
           }))
@@ -420,6 +429,7 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         "subcategory",
         "extra",
       ])
+      .select(staleStockCheckedAt("component_catalog").as("stale_checked_at"))
       .where("stock", ">", 0)
       .orderBy("stock", "desc")
 
@@ -480,7 +490,8 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
             description: driver.description ?? "",
             is_basic: Boolean(driver.basic),
             is_preferred: Boolean(driver.preferred),
-            stock: driver.stock ?? 0,
+            stock: driver.stock,
+            ...staleStockFields(driver.stale_checked_at),
             price1: extractSmallQuantityPrice(driver.price),
             attributes: extractAttributes(driver.extra),
           }))

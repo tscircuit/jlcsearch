@@ -6,7 +6,7 @@ import {
   CATEGORY_CRAWL_QUERY,
   STOCK_COVERAGE_QUERY,
   crawlCategory,
-  expireLiveStock,
+  markStaleStock,
   runLiveStockCrawl,
 } from "../scripts/crawl-live-stock"
 import { insertPart, response, stockDatabase } from "./fixtures/live-stock"
@@ -104,7 +104,7 @@ test("urgent sources share the run, even when the first scan could consume every
       coverage: [{ max_age_seconds: 259200, expiring_before_next_run: 0 }],
     })
     f.db.exec("UPDATE _jlcsearch_live_stock SET checked_at=checked_at-3*3600")
-    expect(await expireLiveStock(f.execute, f.targets)).toBe(0)
+    expect(await markStaleStock(f.execute)).toBe(0)
     for (const target of f.targets)
       expect(
         f.db

@@ -1,3 +1,4 @@
+import { setupLiveStock } from "../fixtures/live-stock"
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Kysely } from "kysely"
@@ -7,6 +8,7 @@ import { searchIndex, SearchUnavailableError } from "../../cf-proxy/src/search"
 
 test("legacy FTS pauses text search; stable-ID FTS survives catalog row reordering", async () => {
   const sqlite = new Database(":memory:")
+  setupLiveStock(sqlite)
   sqlite.exec(`CREATE TABLE search_index (
     lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
     price TEXT, price1 REAL, basic INTEGER, preferred INTEGER, category TEXT,

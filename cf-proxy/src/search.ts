@@ -2,6 +2,7 @@ import { sql, type Kysely, type RawBuilder } from "kysely"
 import type { DB } from "./db/types"
 import { buildSearchTokenGroups } from "./search-query"
 import { exactLcsc } from "./requested-stock"
+import { withStockFreshness } from "./stock-freshness"
 
 export interface SearchQueryParams {
   q?: string
@@ -18,6 +19,7 @@ interface SearchRow {
   package: string | null
   description: string | null
   stock: number | null
+  stale_checked_at: number | null
   price: string | null
   price1: number | null
   basic: number | null
@@ -237,7 +239,7 @@ export async function searchIndex(
     // Cache hits are served before this function; exact LCSC lookups skip FTS.
     if (!(await isFtsSearchReady(db))) throw new SearchUnavailableError()
 
-    const ftsQuery = sql`
+    const ftsQuery = sql<SearchRow>`
       ${selectSql}
       JOIN search_index_fts ON search_index_fts.rowid = search_index.lcsc
       WHERE search_index_fts MATCH ${match}
@@ -246,20 +248,20 @@ export async function searchIndex(
     `
 
     try {
-      const result = await ftsQuery.execute(db)
-      return result.rows as SearchRow[]
+      const result = await withStockFreshness(ftsQuery).execute(db)
+      return result.rows
     } catch (error) {
       if (isMissingFtsSearchTable(error)) throw new SearchUnavailableError()
       throw error
     }
   }
 
-  const query = sql`
+  const query = sql<SearchRow>`
     ${selectSql}
     WHERE ${buildWhereClause(conditions)}
     ${orderLimitSql}
   `
 
-  const result = await query.execute(db)
-  return result.rows as SearchRow[]
+  const result = await withStockFreshness(query).execute(db)
+  return result.rows
 }

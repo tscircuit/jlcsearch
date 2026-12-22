@@ -29,11 +29,19 @@ test("newer live quantities survive snapshots, older checks, expiration and the 
       db.query("SELECT stock FROM search_index WHERE lcsc=221660").get(),
     ).toEqual({ stock: null })
     apply([{ lcsc: 221660, stock: 10, stock_checked_at: now + 2 }])
-    db.exec("UPDATE _jlcsearch_live_stock SET checked_at=unixepoch()-72*3600-1")
+    db.exec(`UPDATE _jlcsearch_live_stock SET checked_at=unixepoch()-72*3600-1,expired=1;
+      UPDATE search_index SET stock=NULL,in_stock=0 WHERE lcsc=221660`)
     apply([{ lcsc: 221660, stock: 2184 }])
     expect(
-      db.query("SELECT stock FROM search_index WHERE lcsc=221660").get(),
-    ).toEqual({ stock: null })
+      db
+        .query("SELECT stock,in_stock FROM search_index WHERE lcsc=221660")
+        .get(),
+    ).toEqual({ stock: 10, in_stock: 1 })
+    expect(
+      db
+        .query("SELECT expired FROM _jlcsearch_live_stock WHERE lcsc=221660")
+        .get(),
+    ).toEqual({ expired: 1 })
     apply([{ lcsc: 2, stock: 7 }])
     expect(
       db.query("SELECT stock FROM search_index WHERE lcsc=2").get(),

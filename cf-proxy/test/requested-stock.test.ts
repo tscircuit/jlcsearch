@@ -21,6 +21,75 @@ async function createInventoryTables(db: D1Database) {
 
 describe("exact BOM availability", () => {
   workerTest(
+    "listings and search label the last verified stock until a refresh",
+    async () => {
+      const { env, SELF } = await import("cloudflare:test")
+      await createInventoryTables(env.DB)
+      const checked = Math.floor(Date.now() / 1000) - 73 * 3600
+      await env.DB.batch([
+        env.DB.prepare(`CREATE TABLE accelerometer (
+        lcsc INTEGER PRIMARY KEY, mfr TEXT, package TEXT, axes INTEGER, stock INTEGER, in_stock INTEGER)`),
+        env.DB.prepare(`INSERT INTO accelerometer VALUES
+        (9667,'Sensor','SMD',3,10500,1), (2,'Sold out','SMD',3,0,0),
+        (3,'Missing','SMD',3,NULL,0), (4,'Recent','SMD',3,50,1)`),
+        env.DB.prepare(
+          "INSERT INTO search_index (lcsc,mfr,stock) SELECT lcsc,mfr,stock FROM accelerometer",
+        ),
+        env.DB.prepare(`INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,expired) VALUES
+        (9667,10500,?1,0),(2,0,?1,1),(3,NULL,?1,1),(4,50,unixepoch(),0)`).bind(
+          checked,
+        ),
+      ])
+      const url = "https://example.com"
+      const get = async (path: string) => {
+        const res = await SELF.fetch(url + path)
+        expect(res.status).toBe(200)
+        return res.json() as Promise<Record<string, Record<string, unknown>[]>>
+      }
+      const stale = {
+        lcsc: 9667,
+        stock: 10500,
+        is_stock_stale: true,
+        stock_checked_at: new Date(checked * 1000).toISOString(),
+      }
+      const { accelerometers } = await get("/accelerometers/list.json")
+      expect(accelerometers).toMatchObject([
+        { ...stale, in_stock: true },
+        { lcsc: 4 },
+        { lcsc: 2, stock: 0, is_stock_stale: true, in_stock: false },
+        { lcsc: 3, stock: null },
+      ])
+      expect(accelerometers[1]).not.toHaveProperty("is_stock_stale")
+      expect(accelerometers[3]).not.toHaveProperty("is_stock_stale")
+      const html = await (await SELF.fetch(url + "/accelerometers/list")).text()
+      expect(html).toContain("10,500")
+      expect(html).toContain(
+        `title="Last checked ${stale.stock_checked_at}">Stale</span>`,
+      )
+      expect(html).not.toContain("is_stock_stale")
+      for (const path of [
+        "/api/search",
+        "/api/search?q=C9667",
+        "/components/list.json?search=C9667",
+      ])
+        expect((await get(path)).components[0]).toMatchObject(stale)
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE _jlcsearch_live_stock SET observed_stock=0,checked_at=unixepoch(),expired=0 WHERE lcsc=9667",
+        ),
+        env.DB.prepare(
+          "UPDATE accelerometer SET stock=0,in_stock=0 WHERE lcsc=9667",
+        ),
+      ])
+      const refreshed = (
+        await get("/accelerometers/list.json?cachebust=1")
+      ).accelerometers.find((row) => row.lcsc === 9667)
+      expect(refreshed).toMatchObject({ stock: 0, in_stock: false })
+      expect(refreshed).not.toHaveProperty("is_stock_stale")
+    },
+  )
+
+  workerTest(
     "only a verified staff session can refresh and persist exact JLCPCB tiers",
     async () => {
       const { env, fetchMock } = await import("cloudflare:test")
@@ -188,7 +257,9 @@ describe("exact BOM availability", () => {
         "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
       ).run()
       expect((await request("C5981428")).components[0]).toMatchObject({
-        stock: null,
+        stock: 547,
+        is_stock_stale: true,
+        stock_checked_at: expect.any(String),
         price: null,
       })
       const list = async (suffix = "") => {
@@ -206,7 +277,9 @@ describe("exact BOM availability", () => {
       // A part absent from the imported catalog is still available by exact ID.
       expect((await list()).components[0]).toMatchObject({
         lcsc: 5981428,
-        stock: null,
+        stock: 547,
+        is_stock_stale: true,
+        stock_checked_at: expect.any(String),
         price: "",
       })
       expect((await list("&package=wrong")).components).toEqual([])
@@ -214,10 +287,10 @@ describe("exact BOM availability", () => {
         "INSERT INTO search_index (lcsc,mfr,stock,package,price,price1) VALUES (5981428,'new part',487,'BGA','1-:0.8',0.8)",
       ).run()
       // An expired observation must not resurrect the catalog's older 487 units.
-      expect((await list()).components[0].stock).toBeNull()
+      expect((await list()).components[0].stock).toBe(547)
       expect(
-        (await request("C5981428&package=BGA")).components[0].stock,
-      ).toBeNull()
+        (await request("C5981428&package=BGA")).components[0],
+      ).toMatchObject({ stock: 547, is_stock_stale: true })
       await env.DB.prepare(
         "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch(), component_json=? WHERE lcsc=5981428",
       )
@@ -242,12 +315,16 @@ describe("exact BOM availability", () => {
         "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
       ).run()
       expect((await list()).components[0]).toMatchObject({
-        stock: null,
+        stock: 547,
+        is_stock_stale: true,
+        stock_checked_at: expect.any(String),
         price: "1-:0.8",
       })
       expect((await list()).components[0].price_source).toBeUndefined()
       expect((await request("C5981428")).components[0]).toMatchObject({
-        stock: null,
+        stock: 547,
+        is_stock_stale: true,
+        stock_checked_at: expect.any(String),
         price: 0.8,
       })
       expect((await request("C5981428&package=BGA")).components[0].price).toBe(

@@ -16,20 +16,13 @@ for inspection. Monitor failures and
 backlog as demand grows; the bounded queue is not a guarantee of hourly coverage
 under an unlimited request rate.
 
-Verified exact results survive nightly catalog replacements, including metadata
-for parts absent from the upstream snapshot. Stock also updates every existing
-category table through the normal stock-sync policy. Exact API responses bypass
-cached empty results and preserve `stock: null` for unknown data and `stock: 0`
-for a confirmed zero. After six hours without a successful exact refresh, an
-exact lookup uses a newer live observation within the live-stock freshness
-window, if available. The response includes `stock_checked_at` when available.
-Broad text searches continue filtering for positive stock.
+Exact lookups bypass the cache. After six hours, they prefer a newer live
+observation. Older counts keep their original `stock_checked_at` and include
+`is_stock_stale: true`. Zero means sold out. Unknown stock stays `null`.
+Broad searches filter for positive quantities, including stale counts.
 
-A first lookup enrolls a new part; it does not synchronously call JLCPCB. Until
-the next successful scheduled refresh it returns existing catalog stock, or an
-empty result if no metadata exists. The availability caller must distinguish
-unknown stock from confirmed zero. Existing saved circuit warnings require a
-rebuild after the inventory data is corrected.
+A first lookup queues a refresh and returns available catalog data. Rebuild
+saved circuits to update their inventory warnings.
 
 ## Staff price refresh
 

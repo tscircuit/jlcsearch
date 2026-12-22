@@ -27,7 +27,7 @@ describe("Optical Sensors route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.startsWith('SELECT * FROM "optical_sensor"')) {
+            if (sql.includes('SELECT * FROM "optical_sensor"')) {
               partsQueries.push({ sql, parameters })
             }
             return {

@@ -82,9 +82,9 @@ describe("Buzzers route", () => {
       })
 
       const partsQuery = compiledQueries.find((query) =>
-        query.sql.startsWith('SELECT * FROM "buzzer"'),
+        query.sql.includes('SELECT * FROM "buzzer"'),
       )
-      expect(partsQuery?.sql).toBe(
+      expect(partsQuery?.sql).toContain(
         'SELECT * FROM "buzzer" WHERE "package" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
       )
       expect(partsQuery?.parameters).toEqual(["SMD", 0, 1])
@@ -92,9 +92,9 @@ describe("Buzzers route", () => {
       compiledQueries.length = 0
       await handler!(db, { package: "All" })
       const unfilteredQuery = compiledQueries.find((query) =>
-        query.sql.startsWith('SELECT * FROM "buzzer"'),
+        query.sql.includes('SELECT * FROM "buzzer"'),
       )
-      expect(unfilteredQuery?.sql).toBe(
+      expect(unfilteredQuery?.sql).toContain(
         'SELECT * FROM "buzzer" ORDER BY stock DESC LIMIT 100',
       )
       expect(unfilteredQuery?.parameters).toEqual([])
@@ -115,7 +115,7 @@ describe("Buzzers route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.startsWith('SELECT * FROM "buzzer"')) {
+            if (sql.includes('SELECT * FROM "buzzer"')) {
               partsQueries.push({ sql, parameters })
             }
             return {

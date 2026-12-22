@@ -33,7 +33,7 @@ describe("PSRAM route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.startsWith('SELECT * FROM "psram"')) {
+            if (sql.includes('SELECT * FROM "psram"')) {
               partsQueries.push({ sql, parameters })
             }
             return {

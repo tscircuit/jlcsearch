@@ -182,20 +182,21 @@ export async function requestStock(db: StockDatabase, lcsc: number) {
 // Also used by the nightly smoke test so it expects the same stock as the API.
 export function requestedStockQuery(lcscSql: string) {
   const freshExact = `r.verified_at >= unixepoch() - ${EXACT_STOCK_MAX_AGE}`
-  // An exact refresh writes the same timestamp to both tables. Require a later
-  // observation so that copy cannot extend the exact result's lifetime.
+  // Only a newer observation can supersede an aged exact lookup. Its copy in
+  // live stock has the same timestamp and must not reset the six-hour clock.
   return `SELECT r.lcsc, r.component_json, r.verified_at,
-    CASE WHEN ${freshExact} THEN json_extract(r.component_json, '$.stock')
+    CASE WHEN live.lcsc IS NULL THEN json_extract(r.component_json, '$.stock')
          ELSE live.observed_stock END AS stock,
-    CASE WHEN ${freshExact} THEN r.verified_at
-         ELSE COALESCE(live.checked_at, r.verified_at) END AS stock_checked_at
+    COALESCE(live.checked_at, r.verified_at) AS stock_checked_at,
+    CASE WHEN live.lcsc IS NULL THEN NOT (${freshExact})
+         ELSE live.expired = 1 OR live.checked_at < unixepoch() - policy.max_age_seconds
+         END AS is_stock_stale
     FROM _jlcsearch_requested_parts AS r
     LEFT JOIN _jlcsearch_stock_policy AS policy ON policy.id = 1
     LEFT JOIN _jlcsearch_live_stock AS live ON live.lcsc = r.lcsc
-      AND live.expired = 0
-      AND live.checked_at >= unixepoch() - policy.max_age_seconds
+      AND NOT (${freshExact})
       AND live.checked_at > r.verified_at
-    WHERE r.lcsc = ${lcscSql} AND r.component_json IS NOT NULL`
+    WHERE r.lcsc = ${lcscSql} AND r.verified_at IS NOT NULL AND r.component_json IS NOT NULL`
 }
 
 export async function readRequestedStock(
@@ -208,6 +209,7 @@ export async function readRequestedStock(
     verified_at: number
     stock: number | null
     stock_checked_at: number
+    is_stock_stale: number
   }>()
   if (!row) return null
   const { price_tiers, ...component }: VerifiedComponent = JSON.parse(
@@ -219,6 +221,9 @@ export async function readRequestedStock(
     ...component,
     stock: row.stock,
     stock_checked_at: new Date(row.stock_checked_at * 1000).toISOString(),
+    ...(row.stock !== null && row.is_stock_stale
+      ? { is_stock_stale: true }
+      : {}),
     price: priceIsFresh ? component.price : null,
     ...(includePriceTiers && price_tiers && priceIsFresh
       ? {

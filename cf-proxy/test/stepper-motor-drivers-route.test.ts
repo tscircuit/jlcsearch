@@ -82,9 +82,9 @@ describe("Stepper Motor Driver route", () => {
       })
 
       const partsQuery = compiledQueries.find((query) =>
-        query.sql.startsWith('SELECT * FROM "stepper_motor_driver"'),
+        query.sql.includes('SELECT * FROM "stepper_motor_driver"'),
       )
-      expect(partsQuery?.sql).toBe(
+      expect(partsQuery?.sql).toContain(
         'SELECT * FROM "stepper_motor_driver" WHERE "package" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
       )
       expect(partsQuery?.parameters).toEqual(["SSOP-24", 0, 1])
@@ -92,9 +92,9 @@ describe("Stepper Motor Driver route", () => {
       compiledQueries.length = 0
       await handler!(db, { package: "All" })
       const unfilteredQuery = compiledQueries.find((query) =>
-        query.sql.startsWith('SELECT * FROM "stepper_motor_driver"'),
+        query.sql.includes('SELECT * FROM "stepper_motor_driver"'),
       )
-      expect(unfilteredQuery?.sql).toBe(
+      expect(unfilteredQuery?.sql).toContain(
         'SELECT * FROM "stepper_motor_driver" ORDER BY stock DESC LIMIT 100',
       )
       expect(unfilteredQuery?.parameters).toEqual([])
@@ -115,7 +115,7 @@ describe("Stepper Motor Driver route", () => {
             const optionField = optionFields.find((field) =>
               sql.includes(`CAST("${field}" AS TEXT) AS value`),
             )
-            if (sql.startsWith('SELECT * FROM "stepper_motor_driver"')) {
+            if (sql.includes('SELECT * FROM "stepper_motor_driver"')) {
               partsQueries.push({ sql, parameters })
             }
             return {
