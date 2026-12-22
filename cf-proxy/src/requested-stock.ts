@@ -1,6 +1,6 @@
 import { extractMinQPrice } from "../../lib/util/extract-min-quantity-price"
 
-export const EXACT_STOCK_MAX_AGE = 6 * 3600
+const EXACT_STOCK_MAX_AGE = 6 * 3600
 const EXACT_PRICE_MAX_AGE = 24 * 3600
 
 // JLCPCB's componentProductType: 0 for parts either PCBA service can place,
@@ -179,22 +179,22 @@ export async function requestStock(db: StockDatabase, lcsc: number) {
 
 // Also used by the nightly smoke test so it expects the same stock as the API.
 export function requestedStockQuery(lcscSql: string) {
-  const freshExact = `r.verified_at >= unixepoch() - ${EXACT_STOCK_MAX_AGE}`
-  // A confirmed absence supersedes even a recent exact result. Once the
-  // stored stock is cleared, use the live row until the next exact success.
+  // Both refresh paths publish to live stock. Use its winning observation
+  // on timestamp ties, including a confirmed zero or absence.
   return `SELECT r.lcsc, r.component_json, r.verified_at,
     CASE WHEN live.lcsc IS NULL THEN json_extract(r.component_json, '$.stock')
          ELSE live.observed_stock END AS stock,
     COALESCE(live.checked_at, r.verified_at) AS stock_checked_at,
-    CASE WHEN live.lcsc IS NULL THEN NOT (${freshExact})
-         ELSE live.expired = 1 OR live.checked_at < unixepoch() - policy.max_age_seconds
+    CASE WHEN live.expired = 1 THEN 1
+         WHEN live.lcsc IS NULL OR (live.checked_at = r.verified_at
+           AND live.observed_stock IS json_extract(r.component_json, '$.stock'))
+         THEN r.verified_at < unixepoch() - ${EXACT_STOCK_MAX_AGE}
+         ELSE live.checked_at < unixepoch() - policy.max_age_seconds
          END AS is_stock_stale
     FROM _jlcsearch_requested_parts AS r
     LEFT JOIN _jlcsearch_stock_policy AS policy ON policy.id = 1
     LEFT JOIN _jlcsearch_live_stock AS live ON live.lcsc = r.lcsc
       AND live.checked_at >= r.verified_at
-      AND (live.observed_stock IS NULL OR json_extract(r.component_json, '$.stock') IS NULL
-        OR (live.checked_at > r.verified_at AND NOT (${freshExact})))
     WHERE r.lcsc = ${lcscSql} AND r.verified_at IS NOT NULL AND r.component_json IS NOT NULL`
 }
 
