@@ -37,6 +37,10 @@ jobs:
       - name: Install Cloudflare proxy dependencies
         run: bun install --cwd cf-proxy --frozen-lockfile
 
+      - name: Test sensor listings against seeded D1 in the Cloudflare runtime
+        working-directory: cf-proxy
+        run: bun run test test/*-sensors-d1.test.ts
+
       - name: Run tests
         run: bun test
 

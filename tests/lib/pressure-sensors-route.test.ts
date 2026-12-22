@@ -3,24 +3,21 @@ import { expect, test } from "bun:test"
 import { Kysely } from "kysely"
 import { BunSqliteDialect } from "kysely-bun-sqlite"
 import { getD1Handler, getD1RouteParams } from "../../cf-proxy/src/d1-routes"
-import { renderD1TablePage } from "../../cf-proxy/src/render"
+import { setupDerivedTables } from "lib/db/derivedtables/setup-derived-tables"
+import type { DB } from "lib/db/generated/kysely"
+import { createStockSyncBatchSql } from "../../scripts/generate-stock-sync-sql"
 
 const path = "/pressure_sensors/list"
-const migration = new URL(
-  "../../cf-proxy/migrations/0030_pressure_sensor.sql",
-  import.meta.url,
-)
 
-test("Pressure Sensors uses catalog metadata and reflects stock changes without a rebuild", async () => {
+test("Pressure Sensors filters derived rows and distinguishes expired stock from zero", async () => {
   const database = new Database(":memory:")
-  const db = new Kysely({ dialect: new BunSqliteDialect({ database }) })
+  const db = new Kysely<DB>({ dialect: new BunSqliteDialect({ database }) })
   try {
-    database.exec(`CREATE TABLE component_catalog (
+    database.exec(`CREATE TABLE parts (
       lcsc INTEGER PRIMARY KEY, category TEXT, subcategory TEXT, mfr TEXT, package TEXT,
       description TEXT, stock INTEGER, price TEXT, basic INTEGER, preferred INTEGER, extra TEXT
     )`)
-    database.exec(await Bun.file(migration).text())
-    database.exec(`INSERT INTO component_catalog VALUES
+    database.exec(`INSERT INTO parts VALUES
       (1,'Sensors','Pressure Sensors','BMP388','SMD','',301,'1-9:1.25,10-:0.9',0,1,
         '{"attributes": {"Pressure range": "30Kpa~125Kpa", "Absolute Accuracy": "0.6hpa", "The interface type": "I2C", "The Power Supply Voltage": "1.65V~3.6V"}}'),
       (2,'Sensors','Force Sensors','SPL06-001','LGA','LGA-8 Pressure Sensors ROHS',300,'[{"price":2.5}]',1,0,
@@ -28,11 +25,17 @@ test("Pressure Sensors uses catalog metadata and reflects stock changes without 
       (3,'Sensors','Differential Pressure Sensor','no metadata','SMD',NULL,NULL,NULL,0,0,'invalid'),
       (4,'Sensors','Force Sensors','unrelated','SMD','Load cell',400,NULL,0,0,NULL),
       (5,'Other','Pressure Sensors','unrelated','SMD','',500,NULL,0,0,NULL),
-      (6,'Sensors','Pressure Sensors','sold out','SMD','',0,NULL,0,0,NULL)`)
+      (6,'Sensors','Pressure Sensors','sold out','SMD','',0,NULL,0,0,NULL);
+      CREATE TABLE categories AS SELECT lcsc AS id, category, subcategory FROM parts;
+      CREATE VIEW components AS SELECT *, lcsc AS category_id FROM parts;
+    `)
+    await setupDerivedTables({ db, tableNames: ["pressure_sensor"] })
 
     const handler = getD1Handler(path)!
+    // The Worker and the archive builder install separate copies of Kysely.
+    const workerDb = db as unknown as Parameters<typeof handler>[0]
     const list = async (params: Record<string, string> = {}) =>
-      (await handler(db as any, params)).data.pressure_sensors
+      (await handler(workerDb, params)).data.pressure_sensors
     expect(await list()).toMatchObject([
       {
         lcsc: 1,
@@ -60,21 +63,19 @@ test("Pressure Sensors uses catalog metadata and reflects stock changes without 
       is_preferred: "true",
     }
     expect(getD1RouteParams(path)).toContain("stock_min")
-    const result = await handler(db as any, params)
+    const result = await handler(workerDb, params)
     expect(result.data.pressure_sensors).toMatchObject([{ lcsc: 1 }])
     expect(result.filterOptions?.pressure_range).toEqual(["30Kpa~125Kpa"])
-    const html = renderD1TablePage(
-      path,
-      result.data,
-      params,
-      "https://example.com" + path + "?package=SMD",
-      result.filterOptions,
+    database.exec(
+      createStockSyncBatchSql(
+        [
+          { lcsc: 3, stock: 1000 },
+          { lcsc: 1, stock: null },
+        ],
+        [{ name: "pressure_sensor", has_in_stock: 1 }],
+      ),
     )
-    expect(html).toContain("<h2>Pressure Sensors</h2>")
-    expect(html).toContain('name="pressure_range"')
-    expect(html).toContain("BMP388")
-    expect(html).toContain("/pressure_sensors/list.json?package=SMD")
-    database.exec("UPDATE component_catalog SET stock=1000 WHERE lcsc=3")
+    expect(await list({ in_stock: "false" })).toMatchObject([{ lcsc: 6 }])
     expect(await list({ stock_min: "302" })).toMatchObject([
       { lcsc: 3, in_stock: true },
     ])
