@@ -7,10 +7,14 @@ JLCPCB supplies stock. The jlcparts archive supplies metadata.
 `Refresh live inventory` runs hourly with a default budget of 1,000 pages.
 Catalog aliases share one scan per JLCPCB category.
 
-- Resume saved pages, then visit the oldest categories first. Stock due to
-  expire by the next hourly run takes priority.
-- JLCPCB caps results at 1,000 pages. Only a complete scan can mark parts
-  missing.
+Each category takes the highest priority of its parts.
+
+1. Expiring by the next run.
+2. Expired, oldest check first.
+3. Never verified.
+4. Routine refreshes, resuming saved pages first.
+
+JLCPCB caps results at 1,000 pages. Only a complete scan can mark parts missing.
 
 In `live-stock-coverage`, check `expiring_before_next_run` for remaining
 at-risk parts and `truncatedCategories` for partial scans at the page limit.

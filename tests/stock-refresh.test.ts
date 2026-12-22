@@ -137,14 +137,94 @@ test("the configured lifetime and real observations drive urgency across catalog
     const plan = await f.execute(CATEGORY_CRAWL_QUERY)
     expect(plan.map((c) => c.subcategory)).toEqual([
       "Accelerometers",
-      "Humidity",
       "Pressure",
+      "Humidity",
     ])
     expect(plan.filter((c) => c.oldest_check != null)).toHaveLength(1)
-    expect(plan[1].next_page).toBe(5)
+    expect(plan[1].oldest_expired).toBeNumber()
+    expect(plan[2].next_page).toBe(5)
     expect(
       (await f.execute(STOCK_COVERAGE_QUERY))[0].expiring_before_next_run,
     ).toBe(1)
+  } finally {
+    await f.close()
+  }
+})
+
+test("a limited crawl checks expiring, oldest expired and never-verified parts before routine scans", async () => {
+  const f = await fixture()
+  try {
+    f.source(1, "Routine", 120)
+    f.source(2, "New part", 1)
+    f.source(3, "Expired", 75)
+    f.source(4, "Oldest", 1)
+    f.source(5, "Due", 2)
+    f.db.exec(`INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,category,subcategory,expired)
+      VALUES (1,20,unixepoch()-10*3600,'Switches','Routine',0),
+        (3,3,unixepoch()-73*3600,'Switches','Expired',1),
+        (4,0,unixepoch()-110*3600,'Switches','Oldest',1),
+        (5,10,unixepoch()-71*3600-600,'Switches','Due',0);`)
+    const requests: string[] = []
+    const ids = ["Routine", "New part", "Expired", "Oldest", "Due"]
+    await f.run(4, ({ secondSortName }) => {
+      requests.push(secondSortName)
+      const lcsc = ids.indexOf(secondSortName) + 1
+      return Response.json({
+        code: 200,
+        data: {
+          componentPageInfo: {
+            total: 1,
+            list: [
+              {
+                componentCode: `C${lcsc}`,
+                componentTypeEn: secondSortName,
+                stockCount: 42,
+              },
+            ],
+          },
+        },
+      })
+    })
+    expect(requests).toEqual(["Due", "Oldest", "Expired", "New part"])
+    expect(await f.report.json()).toMatchObject({ pages: 4, dueCategories: 1 })
+    expect((await f.execute(CATEGORY_CRAWL_QUERY))[0].subcategory).toBe(
+      "Routine",
+    )
+  } finally {
+    await f.close()
+  }
+})
+
+test("an alias contributes its priority without replacing the saved cursor", async () => {
+  const f = await fixture()
+  try {
+    f.source(1, "Saved", 1)
+    f.source(2, "Alias", 8, "Saved")
+    f.source(3, "Confirmed missing", 90)
+    f.source(4, "Expired", 80)
+    f.db.exec(`UPDATE _jlcsearch_stock_categories SET cycle='scan',next_page=4 WHERE subcategory='Saved';
+      UPDATE _jlcsearch_stock_categories SET cycle='older',next_page=2 WHERE subcategory='Confirmed missing';
+      INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,category,subcategory,expired)
+      VALUES (1,10,unixepoch(),'Switches','Saved',0),
+        (3,NULL,unixepoch()-120*3600,'Switches','Confirmed missing',1),
+        (4,2,unixepoch()-75*3600,'Switches','Expired',1);`)
+    const plan = await f.execute(CATEGORY_CRAWL_QUERY)
+    expect(plan).toMatchObject([
+      { subcategory: "Expired" },
+      { subcategory: "Saved", next_page: 4, has_unverified: 1 },
+      {
+        subcategory: "Confirmed missing",
+        oldest_expired: null,
+        has_unverified: 0,
+      },
+    ])
+    f.db.exec(`INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,category,subcategory)
+      VALUES (2,0,unixepoch()-100*3600,'Switches','Alias')`)
+    expect((await f.execute(CATEGORY_CRAWL_QUERY))[0]).toMatchObject({
+      subcategory: "Saved",
+      next_page: 4,
+      has_unverified: 0,
+    })
   } finally {
     await f.close()
   }
