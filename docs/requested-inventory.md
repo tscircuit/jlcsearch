@@ -20,8 +20,8 @@ tsci quote estimate board.circuit.tsx --quantity 30 --assembled 30 --refresh-pri
 The CLI uses the session from `tsci auth login` or `TSCIRCUIT_TOKEN` to send
 `POST /components/list.json?search=C2060769&refresh_price=true` for the selected part.
 Other BOM parts use ordinary jlcsearch lookups.
-The API returns verified quantity tiers and `price_checked_at`.
-A supplier lookup without valid tiers returns an error and preserves the saved price.
+The API returns verified quantity tiers and `price_checked_at`. Without valid
+tiers, it updates verified stock, preserves the saved price and returns an error.
 
 ## Deploy and audit a BOM
 
