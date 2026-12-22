@@ -333,6 +333,27 @@ const routeCases: RouteCase[] = [
     filters: [stringEquals("package"), stringEquals("relay_type")],
   },
   {
+    name: "pressure_sensors",
+    path: "/pressure_sensors/list?json=true",
+    responseKey: "pressure_sensors",
+    requiredFields: [
+      "lcsc",
+      "mfr",
+      "package",
+      "stock",
+      "price1",
+      "pressure_range",
+      "absolute_accuracy",
+      "interface",
+    ],
+    booleanFields: ["in_stock", "is_basic", "is_preferred"],
+    filters: [
+      stringEquals("package"),
+      stringEquals("pressure_range"),
+      stringEquals("interface"),
+    ],
+  },
+  {
     name: "resistors",
     path: "/resistors/list?json=true",
     responseKey: "resistors",

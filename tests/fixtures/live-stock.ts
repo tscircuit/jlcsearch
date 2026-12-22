@@ -27,7 +27,7 @@ export async function stockDatabase() {
   db.exec(
     await Bun.file(
       new URL(
-        "../../cf-proxy/migrations/0032_stock_refresh.sql",
+        "../../cf-proxy/migrations/0033_stock_refresh.sql",
         import.meta.url,
       ),
     ).text(),

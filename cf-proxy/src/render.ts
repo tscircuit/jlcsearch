@@ -54,6 +54,7 @@ const routeLabels: Record<string, string> = {
   "/buzzers/list": "Buzzers",
   "/diodes/list": "Diodes",
   "/photo_diodes/list": "Photo Diodes",
+  "/pressure_sensors/list": "Pressure Sensors",
   "/optical_sensors/list": "Optical Sensors",
   "/dacs/list": "DACs",
   "/wifi_modules/list": "WiFi Modules",
@@ -886,6 +887,10 @@ export const renderD1TablePage = (
     pageBody +=
       renderCustomFilters(pathname, params, filterOptions) ||
       renderGenericFilters(pathname, params, filterOptions)
+    const emptyMessage = TABLE_CONFIGS[ROUTE_TO_TABLE[pathname]]?.emptyMessage
+    if (!rows.length && emptyMessage) {
+      pageBody += `<p class="mt-2">${escapeHtml(emptyMessage)} <a href="${escapeHtml(pathname)}">Clear filters</a></p>`
+    }
   }
 
   if (rows.length > 0) {

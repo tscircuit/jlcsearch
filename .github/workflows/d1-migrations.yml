@@ -182,6 +182,15 @@ jobs:
             exit 1
           fi
 
+      - name: Include pressure sensors in automatic builds and catalog or stock replacements
+        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        run: |
+          # Keep archive-only parts when the live refresh replaces the D1 table.
+          tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
+          if [[ ",${tables}," != *",pressure_sensor,"* ]]; then
+            echo "DERIVED_TABLES_LIST=${tables},pressure_sensor" >> "$GITHUB_ENV"
+          fi
+
       - name: Install database pipeline dependencies
         run: bun install
 
@@ -238,6 +247,10 @@ jobs:
       - name: Refresh OLED displays from the live JLCPCB category
         if: env.SYNC_SCOPE == 'derived' && contains(format(',{0},', env.DERIVED_TABLES_LIST), ',oled_display,')
         run: bun scripts/refresh-oled-displays.ts
+
+      - name: Refresh pressure sensors from the live JLCPCB catalog
+        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',pressure_sensor,')
+        run: bun scripts/refresh-pressure-sensors.ts
 
       - name: Refresh Ethernet controllers from the live JLCPCB category
         if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',ethernet_controller,')
@@ -355,6 +368,16 @@ jobs:
           FTS_PAUSE_SECONDS: "1"
           RETRY_MAX_ATTEMPTS: ${{ env.SYNC_SCOPE == 'full_catalog' && '6' || '3' }}
           RETRY_BASE_DELAY_SECONDS: ${{ env.SYNC_SCOPE == 'full_catalog' && '20' || '30' }}
+        run: bash ./cf-proxy/scripts/sync-db.sh
+
+      - name: Sync live pressure sensors during catalog and stock refreshes
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        env:
+          SYNC_DERIVED_TABLES: "1"
+          DERIVED_TABLES_LIST: pressure_sensor
+          REBUILD_DERIVED_TABLES: "0"
+          SYNC_COMPONENT_CATALOG: "0"
+          SYNC_SEARCH_INDEX: "0"
         run: bash ./cf-proxy/scripts/sync-db.sh
 
       - name: Sync live Ethernet controllers during catalog and stock refreshes
@@ -491,6 +514,8 @@ jobs:
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/stepper_motor_drivers/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",linux_capable_processor,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/linux_capable_processors/list.json"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",pressure_sensor,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/pressure_sensors/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",npu_chip,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/npu_chips/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",barrel_jack,"* ]]; then

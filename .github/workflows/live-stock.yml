@@ -21,7 +21,7 @@ on:
     paths:
       - "scripts/crawl-live-stock.ts"
       - "scripts/refresh-due-stock.ts"
-      - "cf-proxy/migrations/0032_stock_refresh.sql"
+      - "cf-proxy/migrations/0033_stock_refresh.sql"
       - "tests/stock-refresh.test.ts"
       - "scripts/expire-unverified-stock.ts"
       - "scripts/stock-cleanup-query.ts"
