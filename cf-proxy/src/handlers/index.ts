@@ -655,6 +655,30 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
       sensor_type: { field: "sensor_type", type: "string" },
     },
   },
+  humidity_sensor: {
+    preserveUnknownStock: true,
+    emptyMessage: "No humidity sensors match these filters.",
+    helpText:
+      "Humidity ranges and tolerances use relative humidity (%RH). Blank specifications are unknown. Set In Stock to Yes to show available parts only.",
+    filters: {
+      package: { field: "package", type: "string" },
+      humidity_range: {
+        field: "humidity_range",
+        type: "string",
+        placeholder: "0%RH~100%RH",
+      },
+      humidity_tolerance: {
+        field: "humidity_tolerance",
+        type: "string",
+        placeholder: "±2%RH",
+      },
+      interface: { field: "interface", type: "string" },
+      stock_min: { field: "stock", type: "number", operator: ">=" },
+      in_stock: { field: "in_stock", type: "boolean" },
+      is_basic: { field: "is_basic", type: "boolean" },
+      is_preferred: { field: "is_preferred", type: "boolean" },
+    },
+  },
   hdmi_port: {
     filters: {
       package: { field: "package", type: "string" },
@@ -887,6 +911,7 @@ export const ROUTE_TO_TABLE: Record<string, string> = {
   "/linux_capable_processors/list": "linux_capable_processor",
   "/fuses/list": "fuse",
   "/gas_sensors/list": "gas_sensor",
+  "/humidity_sensors/list": "humidity_sensor",
   "/hdmi_ports/list": "hdmi_port",
   "/gyroscopes/list": "gyroscope",
   "/io_expanders/list": "io_expander",
@@ -948,6 +973,7 @@ export const TABLE_RESPONSE_KEY: Record<string, string> = {
   linux_capable_processor: "linux_capable_processors",
   fuse: "fuses",
   gas_sensor: "gas_sensors",
+  humidity_sensor: "humidity_sensors",
   hdmi_port: "hdmi_ports",
   gyroscope: "gyroscopes",
   io_expander: "io_expanders",
