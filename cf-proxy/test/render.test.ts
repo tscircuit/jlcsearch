@@ -28,6 +28,7 @@ describe("render helpers", () => {
     expect(html).toContain("/dimm_connectors/list")
     expect(html).toContain("/sodimm_connectors/list")
     expect(html).toContain("/micro_usb_connectors/list")
+    expect(html).toContain('href="/humidity_sensors/list">Humidity Sensors</a>')
     expect(html).toContain("/hdmi_ports/list")
     expect(html).toContain("/photo_diodes/list")
     expect(html).toContain('href="/optical_sensors/list">Optical Sensors</a>')

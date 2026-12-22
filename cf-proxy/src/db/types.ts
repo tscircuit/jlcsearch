@@ -501,6 +501,24 @@ export interface Header {
   voltage_rating_volt: number | null
 }
 
+export interface HumiditySensor {
+  lcsc: number
+  mfr: string | null
+  package: string | null
+  stock: number | null
+  in_stock: number | null
+  price1: number | null
+  humidity_range: string | null
+  humidity_tolerance: string | null
+  temperature_range: string | null
+  interface: string | null
+  supply_voltage: string | null
+  is_basic: number | null
+  is_preferred: number | null
+  description: string | null
+  attributes: string
+}
+
 export interface HdmiPort {
   attributes: string | null
   current_rating_a: number | null
@@ -1198,6 +1216,7 @@ export interface DB {
   gas_sensor: GasSensor
   gyroscope: Gyroscope
   header: Header
+  humidity_sensor: HumiditySensor
   hdmi_port: HdmiPort
   io_expander: IoExpander
   jst_connector: JstConnector
