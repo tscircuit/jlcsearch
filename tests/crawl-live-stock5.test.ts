@@ -154,3 +154,35 @@ test("repairs legacy nulls once, preserving sold-out, absent and newer stock", a
     db.close()
   }
 })
+
+test("restoration bounds writes and skips tables without an LCSC index", async () => {
+  const { db, execute, targets } = await stockDatabase()
+  try {
+    db.exec(`INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,expired)
+      VALUES (1,100,1,1)`)
+    for (const name of ["led", "diode", "resistor"]) {
+      const index = name === "resistor" ? "" : "PRIMARY KEY"
+      db.exec(`CREATE TABLE "${name}" (lcsc INTEGER ${index}, stock INTEGER);
+        INSERT INTO "${name}" VALUES(1,NULL)`)
+      targets.push({ name, has_in_stock: 0 })
+    }
+    const steps: string[] = []
+    const query = async (sql: string) => {
+      if (sql.startsWith("UPDATE")) {
+        steps.push("write")
+        expect(sql.match(/UPDATE "/g)?.length).toBeLessThanOrEqual(4)
+        expect(sql).not.toContain('UPDATE "resistor"')
+      }
+      return execute(sql)
+    }
+    const pause = async () => steps.push("pause")
+    expect(await restoreClearedStock(query, targets, 1, pause)).toBe(1)
+    expect(steps).toEqual(["write", "pause", "write"])
+    expect(db.query("SELECT stock FROM diode").get()).toEqual({ stock: 100 })
+    expect(db.query("SELECT stock FROM resistor").get()).toEqual({
+      stock: null,
+    })
+  } finally {
+    db.close()
+  }
+})

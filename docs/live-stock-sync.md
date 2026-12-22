@@ -35,7 +35,9 @@ empty published quantities from expired observations, including zeroes,
 and leaves the original check times intact. A newer check or a published
 quantity takes precedence. Each run processes up to `cleanup_max_pages`
 additional pages of 1,000 observations. Setting that budget to zero pauses
-both maintenance tasks.
+both maintenance tasks. The repair uses the same index checks and paced
+writes as the unverified stock cleanup. Tables without a usable LCSC
+index are skipped and logged.
 
 The `_jlcsearch_live_stock` row in `_jlcsearch_stock_cleanup_progress`
 records the last completed page. A nonzero `completed_at` ends the pass.

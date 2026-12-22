@@ -627,7 +627,12 @@ export async function runLiveStockCrawl({
   const restorationCandidates =
     cleanup && unverifiedExpired !== null
       ? await runCleanup("restore_cleared_stock", async () =>
-          restoreClearedStock(await cleanup, targets, cleanupMaxPages),
+          restoreClearedStock(
+            await cleanup,
+            targets,
+            cleanupMaxPages,
+            cleanupPause,
+          ),
         )
       : 0
   const categories: (StockCategory & { oldest_check: number | null })[] =
