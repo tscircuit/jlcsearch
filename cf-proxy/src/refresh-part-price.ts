@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types"
+import { publishedStockUpdates } from "../../scripts/published-stock"
 import { addCorsHeaders } from "./cache-service"
 import { logD1OperationError } from "./d1-observability"
 import { ExactPartNotFoundError, fetchExactStock } from "./requested-stock"
@@ -39,42 +40,71 @@ export async function refreshPartPrice(
     return error(503, "staff_check_unavailable")
   }
 
-  let part: Awaited<ReturnType<typeof fetchExactStock>>
+  let part: Awaited<ReturnType<typeof fetchExactStock>> | null = null
   try {
     part = await fetchExactStock(lcsc)
   } catch (cause) {
-    return cause instanceof ExactPartNotFoundError
-      ? error(404, "part_not_found")
-      : error(502, "jlcpcb_unavailable")
+    if (!(cause instanceof ExactPartNotFoundError))
+      return error(502, "jlcpcb_unavailable")
   }
-  if (!part.price_tiers) return error(502, "jlcpcb_price_unavailable")
   const checkedAt = Math.floor(Date.now() / 1000)
-
   try {
-    await db.batch([
-      db
-        .prepare(`INSERT INTO _jlcsearch_requested_parts
+    // D1 may contain only a subset of the published category tables.
+    const { results } = await db
+      .prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL",
+      )
+      .all<{ name: string; sql: string }>()
+    const targets = results.map(({ name, sql }) => ({
+      name,
+      has_in_stock: Number(/\bin_stock\b/i.test(sql)),
+    }))
+    const updates = publishedStockUpdates(targets, "?1").map((sql) =>
+      db.prepare(sql).bind(lcsc),
+    )
+    const metadata = part?.price_tiers
+      ? [
+          db
+            .prepare(`INSERT INTO _jlcsearch_requested_parts
         (lcsc, requested_at, attempted_at, verified_at, component_json)
         VALUES (?1, ?2, ?2, ?2, ?3) ON CONFLICT(lcsc) DO UPDATE SET
           requested_at=MAX(requested_at, excluded.requested_at),
           attempted_at=MAX(attempted_at, excluded.attempted_at),
           verified_at=excluded.verified_at, component_json=excluded.component_json, last_error=NULL
         WHERE verified_at IS NULL OR verified_at <= excluded.verified_at`)
-        .bind(lcsc, checkedAt, JSON.stringify(part)),
+            .bind(lcsc, checkedAt, JSON.stringify(part)),
+          db
+            .prepare(`UPDATE _jlcsearch_live_stock SET price_tiers=?2, price_checked_at=?3
+        WHERE lcsc=?1 AND (price_checked_at IS NULL OR price_checked_at <= ?3)`)
+            .bind(lcsc, part.price_tiers, checkedAt),
+        ]
+      : [
+          // Keep the saved price and its original timestamp. Stock is now read
+          // from the live observation, including a confirmed absence.
+          db
+            .prepare(`UPDATE _jlcsearch_requested_parts SET component_json=json_remove(component_json,'$.stock'),
+        last_error=?3 WHERE lcsc=?1 AND (verified_at IS NULL OR verified_at <= ?2)`)
+            .bind(
+              lcsc,
+              checkedAt,
+              part ? "jlcpcb_price_unavailable" : "part_not_found",
+            ),
+        ]
+    await db.batch([
       db
         .prepare(`INSERT INTO _jlcsearch_live_stock (lcsc, observed_stock, checked_at)
         VALUES (?1, ?2, ?3) ON CONFLICT(lcsc) DO UPDATE SET
           observed_stock=excluded.observed_stock, checked_at=excluded.checked_at, expired=0
         WHERE checked_at <= excluded.checked_at`)
-        .bind(lcsc, part.stock, checkedAt),
-      db
-        .prepare(`UPDATE _jlcsearch_live_stock SET price_tiers=?2, price_checked_at=?3
-        WHERE lcsc=?1 AND (price_checked_at IS NULL OR price_checked_at <= ?3)`)
-        .bind(lcsc, part.price_tiers, checkedAt),
+        .bind(lcsc, part?.stock ?? null, checkedAt),
+      ...metadata,
+      ...updates,
     ])
   } catch (cause) {
     logD1OperationError("refresh_part_price", cause)
     return error(503, "price_save_failed")
   }
+  if (!part) return error(404, "part_not_found")
+  if (!part.price_tiers) return error(502, "jlcpcb_price_unavailable")
   return null
 }

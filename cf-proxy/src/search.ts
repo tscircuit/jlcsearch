@@ -2,7 +2,7 @@ import { sql, type Kysely, type RawBuilder } from "kysely"
 import type { DB } from "./db/types"
 import { buildSearchTokenGroups } from "./search-query"
 import { exactLcsc } from "./requested-stock"
-import { withStockFreshness } from "./stock-freshness"
+import { queryWithStockFreshness, type StockFreshness } from "./stock-freshness"
 
 export interface SearchQueryParams {
   q?: string
@@ -19,7 +19,6 @@ interface SearchRow {
   package: string | null
   description: string | null
   stock: number | null
-  stale_checked_at: number | null
   price: string | null
   price1: number | null
   basic: number | null
@@ -175,7 +174,7 @@ const buildTokenGroupConditions = (
 export async function searchIndex(
   db: Kysely<DB>,
   params: SearchQueryParams,
-): Promise<SearchRow[]> {
+): Promise<(SearchRow & StockFreshness)[]> {
   const { raw, limit, tokenGroups, match } = validateSearchQuery(params)
   const conditions: RawBuilder<unknown>[] =
     exactLcsc(params.q) !== null ? [] : [sql`search_index.stock > 0`]
@@ -248,8 +247,7 @@ export async function searchIndex(
     `
 
     try {
-      const result = await withStockFreshness(ftsQuery).execute(db)
-      return result.rows
+      return await queryWithStockFreshness(db, ftsQuery)
     } catch (error) {
       if (isMissingFtsSearchTable(error)) throw new SearchUnavailableError()
       throw error
@@ -262,6 +260,5 @@ export async function searchIndex(
     ${orderLimitSql}
   `
 
-  const result = await withStockFreshness(query).execute(db)
-  return result.rows
+  return queryWithStockFreshness(db, query)
 }

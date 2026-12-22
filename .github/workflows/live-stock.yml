@@ -28,6 +28,8 @@ on:
       - "tests/live-stock-run.test.ts"
       - "tests/live-stock-workflow.test.ts"
       - "scripts/refresh-requested-stock.ts"
+      - "scripts/published-stock.ts"
+      - "cf-proxy/src/refresh-part-price.ts"
       - "cf-proxy/src/requested-stock.ts"
       - "cf-proxy/src/stock-freshness.ts"
       - "cf-proxy/src/cache-entry.ts"

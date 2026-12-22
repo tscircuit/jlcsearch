@@ -429,7 +429,10 @@ const renderCell = (
   if (column === "stock" && (value === null || value === undefined))
     return "Unknown"
   if (column === "stock" && row.is_stock_stale) {
-    return `${escapeHtml(formatCount(value))} <span class="text-amber-700" title="Last checked ${escapeHtml(row.stock_checked_at)}">Stale</span>`
+    const title = row.stock_checked_at
+      ? `Last checked ${row.stock_checked_at}`
+      : "Quantity differs from the latest check"
+    return `${escapeHtml(formatCount(value))} <span class="text-amber-700" title="${escapeHtml(title)}">Stale</span>`
   }
   if (value === null || value === undefined || value === "") return ""
   if (column === "attributes") {

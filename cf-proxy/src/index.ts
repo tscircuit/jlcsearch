@@ -25,7 +25,7 @@ import {
   requestStock,
 } from "./requested-stock"
 import { normalizeSearchCacheUrl } from "./search-cache"
-import { staleStockFields } from "./stock-freshness"
+import { stockFields } from "./stock-freshness"
 
 export interface Env {
   CACHE_KV: KVNamespace
@@ -666,18 +666,6 @@ async function handleD1FootprinterString(
   }
 }
 
-const componentStock = (
-  row: { stock: number | null; stale_checked_at?: number | null },
-  verified: Awaited<ReturnType<typeof readRequestedStock>>,
-) =>
-  verified
-    ? {
-        stock: verified.stock,
-        stock_checked_at: verified.stock_checked_at,
-        is_stock_stale: verified.is_stock_stale,
-      }
-    : { stock: row.stock, ...staleStockFields(row.stale_checked_at) }
-
 async function handleD1Search(
   url: URL,
   env: Env,
@@ -716,7 +704,7 @@ async function handleD1Search(
           is_basic: Boolean(row.basic),
           is_preferred: Boolean(row.preferred),
           description: row.description ?? "",
-          ...componentStock(row, verified),
+          ...stockFields(verified ?? row),
           price:
             verified?.price ??
             row.price1 ??
@@ -884,7 +872,7 @@ async function handleD1ComponentsList(
         mfr: row.mfr ?? "",
         package: row.package ?? "",
         description: row.description ?? "",
-        ...componentStock(row, verified),
+        ...stockFields(verified ?? row),
         price: websitePrice?.price_tiers ?? row.price ?? "",
         ...(websitePrice?.price_tiers
           ? {

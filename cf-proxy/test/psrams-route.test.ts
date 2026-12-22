@@ -78,6 +78,8 @@ describe("PSRAM route", () => {
           {
             ...psram,
             in_stock: true,
+            is_stock_stale: false,
+            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

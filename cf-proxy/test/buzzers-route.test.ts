@@ -71,6 +71,8 @@ describe("Buzzers route", () => {
             {
               ...part,
               in_stock: true,
+              is_stock_stale: false,
+              stock_checked_at: null,
               is_basic: false,
               is_preferred: true,
             },
@@ -153,6 +155,8 @@ describe("Buzzers route", () => {
           {
             ...part,
             in_stock: true,
+            is_stock_stale: false,
+            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

@@ -7,7 +7,10 @@ import {
   readRequestedStock,
   requestStock,
 } from "../cf-proxy/src/requested-stock"
-import { refreshRequestedStock } from "../scripts/refresh-requested-stock"
+import {
+  refreshRequestedStock,
+  requestedStockUpdates,
+} from "../scripts/refresh-requested-stock"
 import { insertPart, stockDatabase } from "./fixtures/live-stock"
 
 const reply = (stock = 35904, code = "C7519") =>
@@ -33,6 +36,9 @@ const adapter = (db: Database) =>
     prepare(sql: string) {
       const query = db.query(sql)
       return {
+        async all() {
+          return { results: query.all() }
+        },
         bind(...args: any[]) {
           return {
             run() {
@@ -271,7 +277,7 @@ test.each([
          VALUES (7512, ?, ?, ?)`,
       ).run(liveStock, hoursAgo(liveAge), expired)
       const result = await readRequestedStock(d1, 7512)
-      expect(Boolean(result?.is_stock_stale)).toBe(stale)
+      expect(result?.is_stock_stale).toBe(stale)
       expect(result).toMatchObject({
         stock,
         stock_checked_at: new Date(hoursAgo(resultAge) * 1000).toISOString(),
@@ -282,14 +288,43 @@ test.each([
   },
 )
 
+test("a delayed miss cannot overwrite a newer check or touch staging tables", async () => {
+  const { db, targets, execute } = await fixture()
+  try {
+    insertPart(db, 7519, 10500)
+    db.exec(`CREATE TABLE search_index_backup AS SELECT * FROM search_index;
+      INSERT INTO _jlcsearch_live_stock (lcsc, observed_stock, checked_at) VALUES (7519, 0, 200);`)
+    await execute(
+      requestedStockUpdates(
+        [{ lcsc: 7519, stock: null, stock_checked_at: 100 }],
+        [...targets, { name: "search_index_backup", has_in_stock: 1 }],
+      ),
+    )
+    expect(db.query("SELECT stock,in_stock FROM search_index").get()).toEqual({
+      stock: 0,
+      in_stock: 0,
+    })
+    expect(db.query("SELECT stock FROM search_index_backup").get()).toEqual({
+      stock: 10500,
+    })
+  } finally {
+    db.close()
+  }
+})
+
 test("a failed refresh keeps the last verified count and allows later requests", async () => {
   const { db, execute, targets, d1 } = await fixture()
   try {
     for (const id of [7519, 11702]) await requestStock(d1, id)
+    insertPart(db, 7519, 35904)
+    const checkedAt = Math.floor(Date.now() / 1000) - 86400
+    db.query(
+      "INSERT INTO _jlcsearch_live_stock (lcsc,observed_stock,checked_at) VALUES (7519,35904,?)",
+    ).run(checkedAt)
     const component = await fetchExactStock(7519, (async () => reply()) as any)
     db.query(
-      "UPDATE _jlcsearch_requested_parts SET component_json=?,verified_at=unixepoch()-86400 WHERE lcsc=7519",
-    ).run(JSON.stringify(component))
+      "UPDATE _jlcsearch_requested_parts SET component_json=?,verified_at=? WHERE lcsc=7519",
+    ).run(JSON.stringify(component), checkedAt)
     const report = await refreshRequestedStock({
       execute,
       targets,
@@ -305,7 +340,18 @@ test("a failed refresh keeps the last verified count and allows later requests",
     expect(await readRequestedStock(d1, 7519)).toMatchObject({
       stock: 35904,
       is_stock_stale: true,
+      stock_checked_at: new Date(checkedAt * 1000).toISOString(),
     })
+    expect(
+      db.query("SELECT stock FROM search_index WHERE lcsc=7519").get(),
+    ).toEqual({ stock: 35904 })
+    expect(
+      db
+        .query(
+          "SELECT observed_stock,checked_at FROM _jlcsearch_live_stock WHERE lcsc=7519",
+        )
+        .get(),
+    ).toEqual({ observed_stock: 35904, checked_at: checkedAt })
     expect(
       db
         .query(
@@ -313,6 +359,100 @@ test("a failed refresh keeps the last verified count and allows later requests",
         )
         .get(),
     ).toEqual({ old: 1 })
+  } finally {
+    db.close()
+  }
+})
+
+test.each([{ list: null }, { list: [] }])(
+  "a confirmed empty list (%j) clears saved stock and allows recovery",
+  async ({ list }) => {
+    const { db, execute, targets, d1 } = await fixture()
+    try {
+      const lcsc = 7519
+      insertPart(db, lcsc, 10500)
+      await requestStock(d1, lcsc)
+      const refresh = (supplier: Response) =>
+        refreshRequestedStock({
+          execute,
+          targets,
+          pause: async () => {},
+          fetcher: async () => supplier,
+        })
+      await refresh(reply(10500))
+      db.exec("UPDATE _jlcsearch_requested_parts SET attempted_at=0")
+      const report = await refresh(
+        Response.json({
+          code: 200,
+          data: { componentPageInfo: { total: 0, list } },
+        }),
+      )
+      expect(report).toMatchObject([{ lcsc, unknown: true }])
+      expect(await readRequestedStock(d1, lcsc)).toMatchObject({
+        stock: null,
+        is_stock_stale: false,
+        stock_checked_at: expect.any(String),
+      })
+      for (const { name } of targets)
+        expect(
+          db
+            .query(`SELECT stock,in_stock FROM "${name}" WHERE lcsc=?`)
+            .get(lcsc),
+        ).toEqual({ stock: null, in_stock: 0 })
+      expect(
+        db
+          .query(
+            "SELECT observed_stock,expired FROM _jlcsearch_live_stock WHERE lcsc=?",
+          )
+          .get(lcsc),
+      ).toEqual({ observed_stock: null, expired: 0 })
+      db.exec("UPDATE _jlcsearch_requested_parts SET attempted_at=0")
+      await refresh(reply(23))
+      expect(await readRequestedStock(d1, lcsc)).toMatchObject({
+        stock: 23,
+        is_stock_stale: false,
+      })
+      expect(
+        db
+          .query("SELECT stock,in_stock FROM search_index WHERE lcsc=?")
+          .get(lcsc),
+      ).toEqual({ stock: 23, in_stock: 1 })
+    } finally {
+      db.close()
+    }
+  },
+)
+
+test("a substitute or malformed empty page cannot clear existing stock", async () => {
+  const { db, execute, targets, d1 } = await fixture()
+  try {
+    insertPart(db, 7519, 10500)
+    await requestStock(d1, 7519)
+    for (const result of [
+      reply(10500),
+      reply(0, "C75190"),
+      Response.json({
+        code: 200,
+        data: { componentPageInfo: { total: 3, list: [] } },
+      }),
+      new Response("", { status: 503 }),
+    ]) {
+      db.exec("UPDATE _jlcsearch_requested_parts SET attempted_at=0")
+      const report = await refreshRequestedStock({
+        execute,
+        targets,
+        pause: async () => {},
+        fetcher: async () => result,
+      })
+      expect(report[0].unknown).toBeUndefined()
+      expect(await readRequestedStock(d1, 7519)).toMatchObject({
+        stock: 10500,
+        is_stock_stale: false,
+      })
+      expect(
+        db.query("SELECT stock FROM search_index WHERE lcsc=7519").get(),
+      ).toEqual({ stock: 10500 })
+    }
   } finally {
     db.close()
   }

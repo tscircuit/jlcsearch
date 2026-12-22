@@ -172,6 +172,8 @@ describe("Linux-capable Processors route", () => {
             {
               ...processor,
               in_stock: true,
+              is_stock_stale: false,
+              stock_checked_at: null,
               is_basic: false,
               is_preferred: true,
             },
@@ -280,6 +282,8 @@ describe("Linux-capable Processors route", () => {
           {
             ...processor,
             in_stock: true,
+            is_stock_stale: false,
+            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

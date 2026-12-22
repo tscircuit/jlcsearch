@@ -6,10 +6,10 @@ import {
 } from "./generate-stock-sync-sql"
 import {
   sqlString,
-  effectiveStockSql,
   liveObservationUpsertSql,
   type LiveStockRow,
 } from "./live-stock-policy"
+import { publishedStockUpdates } from "./published-stock"
 import {
   ExactPartNotFoundError,
   exactLcsc,
@@ -30,27 +30,18 @@ export function requestedStockUpdates(
   targets: StockSyncTarget[],
 ) {
   if (!rows.length) return ""
-  const ids = rows
-    .map((row) => {
-      if (
-        exactLcsc(String(row.lcsc)) === null ||
-        !Number.isSafeInteger(row.stock) ||
-        row.stock! < 0
-      )
-        throw new Error("Invalid requested stock observation")
-      return row.lcsc
-    })
-    .join(",")
-  const stock = effectiveStockSql("target.lcsc", "NULL")
+  const ids = rows.map((row) => {
+    if (
+      row.stock !== null &&
+      (!Number.isSafeInteger(row.stock) || row.stock < 0)
+    )
+      throw new Error("Invalid requested stock observation")
+    return row.lcsc
+  })
+  const updates = publishedStockUpdates(targets, ids)
   return [
     liveObservationUpsertSql(rows),
-    ...targets.map((target) => {
-      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(target.name))
-        throw new Error("Invalid stock table")
-      return `UPDATE "${target.name}" AS target SET stock=${stock}
-      ${target.has_in_stock ? `, in_stock=CASE WHEN (${stock}) > 0 THEN 1 ELSE 0 END` : ""}
-      WHERE lcsc IN (${ids});`
-    }),
+    ...updates.map((sql) => sql + ";"),
   ].join("\n")
 }
 
@@ -63,7 +54,7 @@ export async function refreshRequestedStock({
 }: {
   execute: Execute
   targets: StockSyncTarget[]
-  fetcher?: typeof fetch
+  fetcher?: Parameters<typeof fetchExactStock>[1]
   now?: () => number
   pause?: () => Promise<unknown>
 }) {
@@ -85,7 +76,7 @@ export async function refreshRequestedStock({
       WHERE lcsc IN (${batch.map((r) => r.lcsc).join(",")});`)
     const observations: {
       lcsc: number
-      stock: number
+      stock: number | null
       stock_checked_at: number
     }[] = []
     const updates: string[] = []
@@ -102,18 +93,23 @@ export async function refreshRequestedStock({
         // even for parts absent from the upstream catalog.
         updates.push(`UPDATE _jlcsearch_requested_parts SET verified_at=${checkedAt},
           component_json=${sqlString(JSON.stringify(component))}, last_error=NULL WHERE lcsc=${lcsc}
-          AND (verified_at IS NULL OR verified_at < ${checkedAt});`)
+          AND (verified_at IS NULL OR verified_at <= ${checkedAt});`)
         report.push({ lcsc, stock: component.stock })
       } catch (error) {
         const message = String(error).slice(0, 500)
-        updates.push(
-          `UPDATE _jlcsearch_requested_parts SET last_error=${sqlString(message)} WHERE lcsc=${lcsc};`,
-        )
-        report.push({
-          lcsc,
-          error: message,
-          ...(error instanceof ExactPartNotFoundError ? { unknown: true } : {}),
-        })
+        if (error instanceof ExactPartNotFoundError) {
+          const checkedAt = now()
+          observations.push({ lcsc, stock: null, stock_checked_at: checkedAt })
+          updates.push(`UPDATE _jlcsearch_requested_parts
+            SET component_json=json_remove(component_json,'$.stock'), last_error=${sqlString(message)}
+            WHERE lcsc=${lcsc} AND (verified_at IS NULL OR verified_at <= ${checkedAt});`)
+          report.push({ lcsc, error: message, unknown: true })
+        } else {
+          updates.push(
+            `UPDATE _jlcsearch_requested_parts SET last_error=${sqlString(message)} WHERE lcsc=${lcsc};`,
+          )
+          report.push({ lcsc, error: message })
+        }
       }
       await pause()
     }

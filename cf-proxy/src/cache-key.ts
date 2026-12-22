@@ -6,7 +6,13 @@ const CACHE_CONTROL_QUERY_PARAMS = new Set(["cachebust"])
 export async function generateCacheKey(url: URL): Promise<string> {
   const normalized = normalizeUrl(url)
   const encoder = new TextEncoder()
-  const data = encoder.encode(normalized)
+  // Responses cached before the inventory contract changed lack both fields.
+  const version =
+    url.searchParams.get("__format") === "json" ||
+    /^\/api\/search(?:\.json)?\/?$/.test(url.pathname)
+      ? "stock-v2:"
+      : ""
+  const data = encoder.encode(version + normalized)
   const hashBuffer = await crypto.subtle.digest("SHA-256", data)
   const hashArray = Array.from(new Uint8Array(hashBuffer))
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("")

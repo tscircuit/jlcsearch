@@ -7,7 +7,16 @@ const OVERLOADED =
 export const RESISTORS_URL = "https://example.com/resistors/list.json"
 export const cachedBody = '{"resistors":[{"lcsc":2,"mfr":"Cached part"}]}'
 export const liveBody = {
-  resistors: [{ lcsc: 1, mfr: "Live part", package: "0402", stock: 5 }],
+  resistors: [
+    {
+      lcsc: 1,
+      mfr: "Live part",
+      package: "0402",
+      stock: 5,
+      is_stock_stale: false,
+      stock_checked_at: null,
+    },
+  ],
 }
 
 export const createFixture = () => {

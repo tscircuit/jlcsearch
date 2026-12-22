@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test"
-import {
-  indexedStockCleanupTargets,
-  PUBLISHED_STOCK_CLEANUP_TABLES,
-} from "../scripts/stock-cleanup-targets"
+import { indexedStockCleanupTargets } from "../scripts/stock-cleanup-targets"
+import { PUBLISHED_STOCK_TABLES } from "../scripts/published-stock"
 import { stockDatabase } from "./fixtures/live-stock"
 
 test("cleanup allowlist matches the tables published by sync-db.sh", async () => {
@@ -14,7 +12,7 @@ test("cleanup allowlist matches the tables published by sync-db.sh", async () =>
     .trim()
     .split(/\s+/)
   expect(derived).toBeDefined()
-  expect([...PUBLISHED_STOCK_CLEANUP_TABLES].sort()).toEqual(
+  expect([...PUBLISHED_STOCK_TABLES].sort()).toEqual(
     ["component_catalog", "search_index", ...derived!].sort(),
   )
 })

@@ -78,6 +78,8 @@ describe("Optical Sensors route", () => {
           {
             ...opticalSensor,
             in_stock: false,
+            is_stock_stale: false,
+            stock_checked_at: null,
             is_basic: false,
             is_preferred: true,
           },

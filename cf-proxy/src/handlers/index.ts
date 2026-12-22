@@ -1,6 +1,6 @@
 import { Kysely, sql, type RawBuilder } from "kysely"
 import type { DB } from "../db/types"
-import { staleStockFields, withStockFreshness } from "../stock-freshness"
+import { queryWithStockFreshness } from "../stock-freshness"
 
 export type QueryParams = Record<string, string>
 
@@ -213,11 +213,11 @@ export async function queryTable(
   const query = sql<
     Record<string, unknown>
   >`SELECT * FROM ${table}${where} ORDER BY ${orderBy} LIMIT 100`
-  const result = await withStockFreshness(query).execute(db)
-  return result.rows.map(({ stale_checked_at, ...row }) => {
+  const rows = await queryWithStockFreshness(db, query)
+  return rows.map((row) => {
     // A missing quantity cannot establish whether the part is in stock.
     if (config.preserveUnknownStock && row.stock === null) row.in_stock = null
-    return { ...normalizeJsonRow(row), ...staleStockFields(stale_checked_at) }
+    return normalizeJsonRow(row)
   })
 }
 
