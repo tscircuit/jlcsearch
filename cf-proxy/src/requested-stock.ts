@@ -1,6 +1,5 @@
 import { extractMinQPrice } from "../../lib/util/extract-min-quantity-price"
 
-export const EXACT_STOCK_MAX_AGE = 6 * 3600
 const EXACT_PRICE_MAX_AGE = 24 * 3600
 
 // JLCPCB's componentProductType: 0 for parts either PCBA service can place,
@@ -179,9 +178,8 @@ export async function requestStock(db: StockDatabase, lcsc: number) {
 
 // Also used by the nightly smoke test so it expects the same stock as the API.
 export function requestedStockQuery(lcscSql: string) {
-  const freshExact = `r.verified_at >= unixepoch() - ${EXACT_STOCK_MAX_AGE}`
-  // A confirmed absence supersedes even a recent exact result. Once the
-  // stored stock is cleared, use the live row until the next exact success.
+  // Both refresh paths publish to live stock. Use its winning observation
+  // on timestamp ties, including a confirmed zero or absence.
   return `SELECT r.lcsc, r.component_json, r.verified_at,
     CASE WHEN live.lcsc IS NULL THEN json_extract(r.component_json, '$.stock')
          ELSE live.observed_stock END AS stock,
@@ -189,8 +187,6 @@ export function requestedStockQuery(lcscSql: string) {
     FROM _jlcsearch_requested_parts AS r
     LEFT JOIN _jlcsearch_live_stock AS live ON live.lcsc = r.lcsc
       AND live.checked_at >= r.verified_at
-      AND (live.observed_stock IS NULL OR json_extract(r.component_json, '$.stock') IS NULL
-        OR (live.checked_at > r.verified_at AND NOT (${freshExact})))
     WHERE r.lcsc = ${lcscSql} AND r.verified_at IS NOT NULL AND r.component_json IS NOT NULL`
 }
 
