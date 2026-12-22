@@ -720,6 +720,18 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
       key: { field: "key", type: "string" },
     },
   },
+  pressure_sensor: {
+    filters: {
+      package: { field: "package", type: "string" },
+      pressure_range: { field: "pressure_range", type: "string" },
+      absolute_accuracy: { field: "absolute_accuracy", type: "string" },
+      interface: { field: "interface", type: "string" },
+      stock_min: { field: "stock", type: "number", operator: ">=" },
+      in_stock: { field: "in_stock", type: "boolean" },
+      is_basic: { field: "is_basic", type: "boolean" },
+      is_preferred: { field: "is_preferred", type: "boolean" },
+    },
+  },
   potentiometer: {
     filters: {
       package: { field: "package", type: "string" },
@@ -866,6 +878,7 @@ export const ROUTE_TO_TABLE: Record<string, string> = {
   "/led_with_ic/list": "led_with_ic",
   "/oled_display/list": "oled_display",
   "/pcie_m2_connectors/list": "pcie_m2_connector",
+  "/pressure_sensors/list": "pressure_sensor",
   "/potentiometers/list": "potentiometer",
   "/buzzers/list": "buzzer",
   "/relays/list": "relay",
@@ -926,6 +939,7 @@ export const TABLE_RESPONSE_KEY: Record<string, string> = {
   led_with_ic: "leds_with_ic",
   oled_display: "oled_displays",
   pcie_m2_connector: "pcie_m2_connectors",
+  pressure_sensor: "pressure_sensors",
   potentiometer: "potentiometers",
   buzzer: "buzzers",
   relay: "relays",

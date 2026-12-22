@@ -54,6 +54,7 @@ const routeLabels: Record<string, string> = {
   "/buzzers/list": "Buzzers",
   "/diodes/list": "Diodes",
   "/photo_diodes/list": "Photo Diodes",
+  "/pressure_sensors/list": "Pressure Sensors",
   "/optical_sensors/list": "Optical Sensors",
   "/dacs/list": "DACs",
   "/wifi_modules/list": "WiFi Modules",

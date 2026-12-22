@@ -856,6 +856,24 @@ export interface PhotoDiode {
   stock: number | null
 }
 
+export interface PressureSensor {
+  lcsc: number
+  mfr: string | null
+  package: string | null
+  stock: number | null
+  in_stock: number | null
+  price1: number | null
+  pressure_range: string | null
+  absolute_accuracy: string | null
+  operating_temperature: string | null
+  interface: string | null
+  supply_voltage: string | null
+  is_basic: number | null
+  is_preferred: number | null
+  description: string | null
+  attributes: string
+}
+
 export interface Potentiometer {
   attributes: string | null
   description: string | null
@@ -1217,6 +1235,7 @@ export interface DB {
   pcie_m2_connector: PcieM2Connector
   photo_diode: PhotoDiode
   optical_sensor: OpticalSensor
+  pressure_sensor: PressureSensor
   potentiometer: Potentiometer
   buzzer: Buzzer
   stepper_motor_driver: StepperMotorDriver
