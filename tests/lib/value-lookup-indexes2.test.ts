@@ -1,4 +1,4 @@
-import { setupLiveStock } from "../fixtures/live-stock"
+import { createInventoryDatabase } from "../fixtures/live-stock"
 import { expect, test } from "bun:test"
 import { getD1Handler } from "../../cf-proxy/src/d1-routes"
 import { setupDerivedTables } from "../../lib/db/derivedtables/setup-derived-tables"
@@ -9,8 +9,7 @@ import {
 } from "../fixtures/value-lookup-indexes"
 
 test("value lookups and footprint counts are answered from indexes", async () => {
-  const { sqlite, db, queries } = openDatabase()
-  setupLiveStock(sqlite)
+  const { sqlite, db, queries } = openDatabase(createInventoryDatabase())
   try {
     sqlite.exec(await catalogSchemaFromSyncScript())
     await setupDerivedTables({ db, populate: false, tableNames: VALUE_TABLES })

@@ -1,4 +1,4 @@
-import { setupLiveStock } from "../fixtures/live-stock"
+import { createInventoryDatabase } from "../fixtures/live-stock"
 import hostAudit from "lib/db/derivedtables/microcontroller-usb-host-audit.json"
 import { Kysely } from "kysely"
 import { BunSqliteDialect } from "kysely-bun-sqlite"
@@ -210,8 +210,7 @@ test("migration backfills the audited catalog while preserving stock and unknown
 })
 
 test("combined interface filters intersect results and exclude unknown host from Yes and No", async () => {
-  const database = new Database(":memory:")
-  setupLiveStock(database)
+  const database = createInventoryDatabase()
   database.exec(`CREATE TABLE microcontroller (
     lcsc INTEGER, stock INTEGER, has_usb BOOLEAN, has_usb_host BOOLEAN,
     has_can BOOLEAN, has_spi BOOLEAN, has_i2c BOOLEAN, has_uart BOOLEAN

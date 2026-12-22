@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { expect, it } from "vitest"
-import { createLiveStockTables } from "./test-env"
+import { createInventoryTestEnv } from "./test-env"
 import { renderD1TablePage } from "../src/render"
 
 const path = "/pressure_sensors/list"
@@ -21,8 +21,7 @@ const workerTest = "Bun" in globalThis ? it.skip : it
 workerTest(
   "serves matching pressure sensor results in HTML and JSON from D1",
   async () => {
-    const { env, SELF } = await import("cloudflare:test")
-    await createLiveStockTables(env.DB)
+    const { env, SELF } = await createInventoryTestEnv()
     const { default: migration } = await import(
       "../migrations/0032_pressure_sensor.sql?raw"
     )

@@ -1,5 +1,4 @@
-import { setupLiveStock } from "../fixtures/live-stock"
-import { Database } from "bun:sqlite"
+import { createInventoryDatabase } from "../fixtures/live-stock"
 import { expect, test } from "bun:test"
 import { Kysely } from "kysely"
 import { BunSqliteDialect } from "kysely-bun-sqlite"
@@ -11,8 +10,7 @@ import { createStockSyncBatchSql } from "../../scripts/generate-stock-sync-sql"
 const path = "/humidity_sensors/list"
 
 test("Humidity Sensors filters derived rows and distinguishes missing stock from zero", async () => {
-  const database = new Database(":memory:")
-  setupLiveStock(database)
+  const database = createInventoryDatabase()
   const db = new Kysely<DB>({ dialect: new BunSqliteDialect({ database }) })
   try {
     database.exec(`CREATE TABLE parts (

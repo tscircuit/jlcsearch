@@ -1,5 +1,4 @@
-import { setupLiveStock } from "../fixtures/live-stock"
-import { Database } from "bun:sqlite"
+import { createInventoryDatabase } from "../fixtures/live-stock"
 import { expect, test } from "bun:test"
 import { Kysely } from "kysely"
 import { BunSqliteDialect } from "kysely-bun-sqlite"
@@ -7,8 +6,7 @@ import type { DB } from "../../cf-proxy/src/db/types"
 import { searchIndex } from "../../cf-proxy/src/search"
 
 test("crystal search matches catalog category text", async () => {
-  const sqlite = new Database(":memory:")
-  setupLiveStock(sqlite)
+  const sqlite = createInventoryDatabase()
   sqlite.exec(`
     CREATE TABLE search_index (
       lcsc INTEGER, mfr TEXT, package TEXT, description TEXT,

@@ -25,6 +25,7 @@ export const PUBLISHED_STOCK_TABLES = new Set(
 export function publishedStockUpdates(
   targets: StockSyncTarget[],
   ids: number[] | "?1",
+  { restoreOnly = false } = {},
 ) {
   if (
     ids !== "?1" &&
@@ -32,6 +33,11 @@ export function publishedStockUpdates(
   )
     throw new Error("Invalid stock IDs")
   const lcsc = ids === "?1" ? ids : ids.join(",")
+  // Recheck both sides at write time. A check racing the repair may have
+  // published a new count, including a zero or a confirmed absence.
+  const guard = restoreOnly
+    ? "AND target.stock IS NULL AND live.expired=1 AND live.observed_stock IS NOT NULL"
+    : ""
   const stock = "live.observed_stock"
   const available = `CASE WHEN ${stock} > 0 THEN 1 ELSE 0 END`
   return targets
@@ -42,7 +48,7 @@ export function publishedStockUpdates(
     ${has_in_stock ? `, in_stock=${available}` : ""}
     FROM _jlcsearch_live_stock AS live
     WHERE target.lcsc IN (${lcsc})
-      AND live.lcsc=target.lcsc
+      AND live.lcsc=target.lcsc ${guard}
       AND (target.stock IS NOT ${stock}${has_in_stock ? ` OR target.in_stock IS NOT (${available})` : ""})`,
     )
 }

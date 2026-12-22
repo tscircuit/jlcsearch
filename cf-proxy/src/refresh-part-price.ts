@@ -1,5 +1,8 @@
 import type { D1Database } from "@cloudflare/workers-types"
-import { publishedStockUpdates } from "../../scripts/published-stock"
+import {
+  PUBLISHED_STOCK_TABLES,
+  publishedStockUpdates,
+} from "../../scripts/published-stock"
 import { addCorsHeaders } from "./cache-service"
 import { logD1OperationError } from "./d1-observability"
 import { ExactPartNotFoundError, fetchExactStock } from "./requested-stock"
@@ -8,6 +11,7 @@ export async function refreshPartPrice(
   db: D1Database,
   lcsc: number,
   request: Request,
+  invalidateStock: () => Promise<void>,
 ): Promise<Response | null> {
   const error = (status: number, error_code: string) => {
     const headers = new Headers({ "cache-control": "no-store" })
@@ -49,16 +53,17 @@ export async function refreshPartPrice(
   }
   const checkedAt = Math.floor(Date.now() / 1000)
   try {
-    // D1 may contain only a subset of the published category tables.
-    const { results } = await db
-      .prepare(
-        "SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL",
-      )
-      .all<{ name: string; sql: string }>()
-    const targets = results.map(({ name, sql }) => ({
-      name,
-      has_in_stock: Number(/\bin_stock\b/i.test(sql)),
-    }))
+    // Only inspect allowlisted tables. PRAGMA returns no rows for a table
+    // that has not been published in this environment yet.
+    const names = [...PUBLISHED_STOCK_TABLES]
+    const schemas = await db.batch<{ name: string }>(
+      names.map((name) => db.prepare(`PRAGMA table_info("${name}")`)),
+    )
+    const targets = schemas.flatMap(({ results }, i) => {
+      const columns = new Set(results.map((column) => column.name))
+      if (!columns.has("lcsc") || !columns.has("stock")) return []
+      return [{ name: names[i], has_in_stock: Number(columns.has("in_stock")) }]
+    })
     const updates = publishedStockUpdates(targets, "?1").map((sql) =>
       db.prepare(sql).bind(lcsc),
     )
@@ -67,7 +72,9 @@ export async function refreshPartPrice(
           db
             .prepare(`INSERT INTO _jlcsearch_requested_parts
         (lcsc, requested_at, attempted_at, verified_at, component_json)
-        VALUES (?1, ?2, ?2, ?2, ?3) ON CONFLICT(lcsc) DO UPDATE SET
+        SELECT ?1, ?2, ?2, ?2, ?3 FROM _jlcsearch_live_stock
+        WHERE lcsc=?1 AND checked_at=?2
+        ON CONFLICT(lcsc) DO UPDATE SET
           requested_at=MAX(requested_at, excluded.requested_at),
           attempted_at=MAX(attempted_at, excluded.attempted_at),
           verified_at=excluded.verified_at, component_json=excluded.component_json, last_error=NULL
@@ -83,7 +90,8 @@ export async function refreshPartPrice(
           // from the live observation, including a confirmed absence.
           db
             .prepare(`UPDATE _jlcsearch_requested_parts SET component_json=json_remove(component_json,'$.stock'),
-        last_error=?3 WHERE lcsc=?1 AND (verified_at IS NULL OR verified_at <= ?2)`)
+        last_error=?3 WHERE lcsc=?1 AND (verified_at IS NULL OR verified_at <= ?2)
+          AND EXISTS (SELECT 1 FROM _jlcsearch_live_stock WHERE lcsc=?1 AND checked_at=?2)`)
             .bind(
               lcsc,
               checkedAt,
@@ -103,6 +111,13 @@ export async function refreshPartPrice(
   } catch (cause) {
     logD1OperationError("refresh_part_price", cause)
     return error(503, "price_save_failed")
+  }
+  // A confirmed miss and a stock-only check also changed the listings.
+  try {
+    await invalidateStock()
+  } catch (cause) {
+    logD1OperationError("invalidate_stock_cache", cause)
+    return error(503, "stock_cache_refresh_failed")
   }
   if (!part) return error(404, "part_not_found")
   if (!part.price_tiers) return error(502, "jlcpcb_price_unavailable")

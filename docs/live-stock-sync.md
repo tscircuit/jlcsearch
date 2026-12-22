@@ -28,6 +28,20 @@ This sets the deadline to 24 hours from now.
 UPDATE _jlcsearch_stock_policy SET grace_until = unixepoch() + 86400 WHERE id = 1;
 ```
 
+## Restoring previously cleared counts
+
+The hourly crawl makes one pass over the live table in LCSC order. It fills
+empty published quantities from expired observations, including zeroes,
+and leaves the original check times intact. A newer check or a published
+quantity takes precedence. Each run processes up to `cleanup_max_pages`
+additional pages of 1,000 observations. Setting that budget to zero pauses
+both maintenance tasks.
+
+The `_jlcsearch_live_stock` row in `_jlcsearch_stock_cleanup_progress`
+records the last completed page. A nonzero `completed_at` ends the pass.
+The coverage report counts eligible observations in `restorationCandidates`.
+An observation can already have a published count.
+
 ## Response validation and recovery
 
 Partial scans update only verified rows. Failed runs can resume safely.
@@ -39,5 +53,14 @@ Keep the `production-d1-sync` lock for shared staging writes.
 bun scripts/crawl-live-stock.ts --probe
 ```
 
-The client caches responses for five minutes. KV allows 15 minutes of
-fresh data and up to one hour of stale fallback.
+## Inventory response cache
+
+Clients revalidate inventory listings with the Worker. Staff writes and
+scheduled publications rotate a shared KV generation for HTML and JSON
+inventory results. This also invalidates cached empty searches. Filter
+options use independent keys. A request that started before a refresh can
+only populate the previous generation.
+
+KV changes can take time to propagate across locations. Exact LCSC reads
+bypass KV. Within a generation the Worker reuses results for 15 minutes
+and can serve stale results for up to one hour while refreshing.

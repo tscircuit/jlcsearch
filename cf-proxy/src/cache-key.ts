@@ -1,18 +1,21 @@
 const CACHE_CONTROL_QUERY_PARAMS = new Set(["cachebust"])
 
-/**
- * Generates a cache key from a URL by hashing the normalized path and sorted query params.
- */
-export async function generateCacheKey(url: URL): Promise<string> {
+export const STOCK_CACHE_GENERATION_KEY = "stock-cache-generation"
+
+export function isStockResponse(url: URL) {
+  const path = url.pathname.replace(/\/$/, "").replace(/\.json$/, "")
+  if (path === "/api/search") return true
+  return (
+    url.searchParams.has("__format") &&
+    path !== "/categories/list" &&
+    path !== "/footprint_index/list"
+  )
+}
+
+export async function generateCacheKey(url: URL, generation = "") {
   const normalized = normalizeUrl(url)
-  const encoder = new TextEncoder()
-  // Responses cached before the inventory contract changed lack both fields.
-  const version =
-    url.searchParams.get("__format") === "json" ||
-    /^\/api\/search(?:\.json)?\/?$/.test(url.pathname)
-      ? "stock-v2:"
-      : ""
-  const data = encoder.encode(version + normalized)
+  const version = isStockResponse(url) ? `stock-v3:${generation}:` : ""
+  const data = new TextEncoder().encode(version + normalized)
   const hashBuffer = await crypto.subtle.digest("SHA-256", data)
   const hashArray = Array.from(new Uint8Array(hashBuffer))
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("")

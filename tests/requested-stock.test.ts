@@ -36,7 +36,7 @@ const adapter = (db: Database) =>
     prepare(sql: string) {
       const query = db.query(sql)
       return {
-        async all() {
+        run() {
           return { results: query.all() }
         },
         bind(...args: any[]) {
@@ -51,23 +51,13 @@ const adapter = (db: Database) =>
         },
       }
     },
-    async batch(statements: { run(): void }[]) {
-      db.transaction(() => {
-        for (const statement of statements) statement.run()
-      })()
+    async batch(statements: { run(): unknown }[]) {
+      return db.transaction(() => statements.map((s) => s.run()))()
     },
   }) as any
 
 async function fixture() {
   const f = await stockDatabase()
-  f.db.exec(
-    await Bun.file(
-      new URL(
-        "../cf-proxy/migrations/0019_requested_stock.sql",
-        import.meta.url,
-      ),
-    ).text(),
-  )
   return { ...f, d1: adapter(f.db) }
 }
 
@@ -182,7 +172,7 @@ test("a background refresh keeps the exact unit price when JLCPCB returns only t
       method: "POST",
       headers: { authorization: "Bearer test-session" },
     })
-    expect(await refreshPartPrice(d1, lcsc, request)).toBeNull()
+    expect(await refreshPartPrice(d1, lcsc, request, async () => {})).toBeNull()
     expect((await readRequestedStock(d1, lcsc))?.price).toBe(4.8621)
 
     // Age the observation enough for the scheduled job to select it again.
@@ -428,6 +418,7 @@ test("a substitute or malformed empty page cannot clear existing stock", async (
   try {
     insertPart(db, 7519, 10500)
     await requestStock(d1, 7519)
+    let publications = 0
     for (const result of [
       reply(10500),
       reply(0, "C75190"),
@@ -443,7 +434,12 @@ test("a substitute or malformed empty page cannot clear existing stock", async (
         targets,
         pause: async () => {},
         fetcher: async () => result,
+        onPublish: () => {
+          publications++
+        },
       })
+      // Only the initial valid response should invalidate the cache.
+      expect(publications).toBe(1)
       expect(report[0].unknown).toBeUndefined()
       expect(await readRequestedStock(d1, 7519)).toMatchObject({
         stock: 10500,
@@ -486,3 +482,84 @@ test("JLCPCB's null-list empty result is unknown, not a pipeline failure or zero
     db.close()
   }
 })
+
+test.each([
+  ["count", 5],
+  ["miss", 5],
+  ["count", 0],
+  ["miss", 0],
+] as const)(
+  "a delayed scheduled %s cannot undo a staff correction %i seconds later",
+  async (result, delay) => {
+    const { db, d1, execute, targets } = await fixture()
+    const now = Math.floor(Date.now() / 1000)
+    const clock = spyOn(Date, "now").mockReturnValue(now * 1000)
+    const fetchMock = spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ is_tscircuit_staff: true }))
+      .mockResolvedValueOnce(reply(0))
+    try {
+      insertPart(db, 7519, 10500)
+      // A reference to in_stock in a default value is not a column.
+      db.exec(`CREATE TABLE resistor(lcsc INTEGER PRIMARY KEY, stock INTEGER,
+        description TEXT DEFAULT 'in_stock')`)
+      await requestStock(d1, 7519)
+      await refreshRequestedStock({
+        execute,
+        targets,
+        now: () => now - 7200,
+        fetcher: async () => reply(10500),
+        pause: async () => {},
+      })
+      const original = await readRequestedStock(d1, 7519)
+      await refreshRequestedStock({
+        execute,
+        targets,
+        now: () => now - delay,
+        fetcher: async () =>
+          result === "count"
+            ? reply(10500)
+            : Response.json({
+                code: 200,
+                data: { componentPageInfo: { total: 0, list: [] } },
+              }),
+        // The supplier has replied but the batch has not been saved yet.
+        pause: async () => {
+          const request = new Request("https://example.com", {
+            method: "POST",
+            headers: { authorization: "Bearer test-session" },
+          })
+          const response = await refreshPartPrice(
+            d1,
+            7519,
+            request,
+            async () => {},
+          )
+          expect(response?.status).toBe(502)
+        },
+      })
+      expect(await readRequestedStock(d1, 7519)).toMatchObject({
+        stock: 0,
+        is_stock_stale: false,
+        price: original?.price,
+      })
+      expect(
+        db
+          .query(
+            "SELECT verified_at,last_error FROM _jlcsearch_requested_parts WHERE lcsc=7519",
+          )
+          .get(),
+      ).toEqual({
+        verified_at: now - 7200,
+        last_error: "jlcpcb_price_unavailable",
+      })
+      for (const { name } of targets)
+        expect(
+          db.query(`SELECT stock FROM "${name}" WHERE lcsc=7519`).get(),
+        ).toEqual({ stock: 0 })
+    } finally {
+      fetchMock.mockRestore()
+      clock.mockRestore()
+      db.close()
+    }
+  },
+)

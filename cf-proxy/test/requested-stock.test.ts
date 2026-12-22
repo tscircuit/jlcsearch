@@ -1,16 +1,10 @@
 import { describe, expect, it } from "vitest"
 import worker from "../src/index"
-import { createLiveStockTables } from "./test-env"
+import { createInventoryTestEnv } from "./test-env"
 
 const workerTest = "Bun" in globalThis ? it.skip : it
 
-async function createInventoryTables(db: D1Database) {
-  await createLiveStockTables(db)
-  await db
-    .prepare(`CREATE TABLE _jlcsearch_requested_parts (
-    lcsc INTEGER PRIMARY KEY, requested_at INTEGER NOT NULL, attempted_at INTEGER DEFAULT 0,
-    verified_at INTEGER, component_json TEXT, last_error TEXT)`)
-    .run()
+async function createSearchIndex(db: D1Database) {
   await db
     .prepare(`CREATE TABLE search_index (
     lcsc INTEGER UNIQUE, mfr TEXT, package TEXT, description TEXT, stock INTEGER,
@@ -23,8 +17,8 @@ describe("exact BOM availability", () => {
   workerTest(
     "listings and search label the last verified stock until a refresh",
     async () => {
-      const { env, SELF } = await import("cloudflare:test")
-      await createInventoryTables(env.DB)
+      const { env, SELF } = await createInventoryTestEnv()
+      await createSearchIndex(env.DB)
       const checked = Math.floor(Date.now() / 1000) - 73 * 3600
       const recent = checked + 72 * 3600
       await env.DB.batch([
@@ -126,8 +120,8 @@ describe("exact BOM availability", () => {
   workerTest(
     "only a verified staff session can refresh and persist exact JLCPCB tiers",
     async () => {
-      const { env, fetchMock } = await import("cloudflare:test")
-      await createInventoryTables(env.DB)
+      const { env, fetchMock } = await createInventoryTestEnv()
+      await createSearchIndex(env.DB)
       await env.DB.batch([
         env.DB.prepare(
           "CREATE TABLE component_catalog(lcsc INTEGER PRIMARY KEY,stock INTEGER)",
@@ -180,14 +174,12 @@ describe("exact BOM availability", () => {
           })
       const perform = () => lookup(refresh, "POST", "test-session")
       const checkPublished = async (stock: number | null) => {
-        const broad = await (
-          await lookup("/api/search?cachebust=1")
-        ).json<any>()
+        const broad = await (await lookup("/api/search")).json<any>()
         expect(
           broad.components.map((row: { stock: number }) => row.stock),
         ).toEqual(stock ? [stock] : [])
         const category = await (
-          await lookup("/accelerometers/list.json?cachebust=1")
+          await lookup("/accelerometers/list.json")
         ).json<any>()
         expect(category.accelerometers).toMatchObject([
           {
@@ -242,10 +234,19 @@ describe("exact BOM availability", () => {
           componentModelEn: "INA240A1DR",
           stockCount: 14303,
         }
-        expect(
-          (await (await lookup("/api/search?cachebust=1")).json<any>())
-            .components[0],
-        ).toMatchObject({ stock: 10500, is_stock_stale: true })
+        // Prime both normal cache keys before the staff correction.
+        for (const route of ["/api/search", "/accelerometers/list.json"]) {
+          const first = await lookup(route)
+          expect(first.headers.get("cache-control")).toBe("no-cache")
+          const body = await first.json<any>()
+          expect((body.components ?? body.accelerometers)[0]).toMatchObject({
+            stock: 10500,
+            is_stock_stale: true,
+          })
+          const hit = await lookup(route)
+          expect(hit.headers.get("x-cache")).toBe("HIT")
+          await hit.text()
+        }
         role(200, { is_tscircuit_staff: true })
         supplier([
           {
@@ -316,8 +317,8 @@ describe("exact BOM availability", () => {
   workerTest(
     "enrolls misses, returns unknown/zero honestly, and ignores stale response caches",
     async () => {
-      const { env } = await import("cloudflare:test")
-      await createInventoryTables(env.DB)
+      const { env } = await createInventoryTestEnv()
+      await createSearchIndex(env.DB)
       await env.DB.prepare(
         "INSERT INTO search_index (lcsc,mfr,stock) VALUES (7519,'USBLC6-2SC6',NULL), (970725,'CH224K',0)",
       ).run()

@@ -5,6 +5,7 @@ import {
   markStaleStock,
 } from "../scripts/crawl-live-stock"
 import { createStockSyncBatchSql } from "../scripts/generate-stock-sync-sql"
+import { restoreClearedStock } from "../scripts/restore-cleared-stock"
 import { insertPart, stockDatabase } from "./fixtures/live-stock"
 
 test("stale counts stay published until a new verification replaces them", async () => {
@@ -89,6 +90,66 @@ test("an exact check racing the expiry job remains fresh", async () => {
         )
         .get(),
     ).toEqual({ observed_stock: 54, expired: 0 })
+  } finally {
+    db.close()
+  }
+})
+
+test("repairs legacy nulls once, preserving sold-out, absent and newer stock", async () => {
+  const { db, execute, targets } = await stockDatabase()
+  try {
+    const checked = Math.floor(Date.now() / 1000) - 80 * 3600
+    for (const id of [1, 2, 3, 4, 5, 1001]) insertPart(db, id)
+    for (const { name } of targets) {
+      db.exec(`UPDATE "${name}" SET stock=NULL,in_stock=0 WHERE lcsc<>5`)
+    }
+    db.exec(`WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<1001)
+      INSERT INTO _jlcsearch_live_stock(lcsc,observed_stock,checked_at,expired)
+      SELECT i, CASE i WHEN 1 THEN 10500 WHEN 2 THEN 0 WHEN 4 THEN 50
+        WHEN 5 THEN 15 WHEN 1001 THEN 90 END, ${checked}, 1 FROM ids`)
+    const repair = async (sql: string) => {
+      if (sql.startsWith("UPDATE")) {
+        db.exec(`UPDATE _jlcsearch_live_stock
+          SET observed_stock=NULL,checked_at=unixepoch(),expired=0 WHERE lcsc=4`)
+      }
+      return execute(sql)
+    }
+    expect(await restoreClearedStock(repair, targets, 1)).toBe(4)
+    expect(
+      db.query("SELECT stock FROM search_index WHERE lcsc=1001").get(),
+    ).toEqual({
+      stock: null,
+    })
+    const interrupted = async (sql: string) => {
+      if (sql.startsWith("UPDATE")) throw new Error("interrupted")
+      return execute(sql)
+    }
+    await expect(restoreClearedStock(interrupted, targets, 1)).rejects.toThrow(
+      "interrupted",
+    )
+    expect(await restoreClearedStock(execute, targets, 1)).toBe(1)
+    expect(await restoreClearedStock(execute, targets, 1)).toBe(0)
+    for (const { name } of targets) {
+      expect(
+        db
+          .query(`SELECT lcsc,stock,in_stock FROM "${name}" ORDER BY lcsc`)
+          .all(),
+      ).toEqual([
+        { lcsc: 1, stock: 10500, in_stock: 1 },
+        { lcsc: 2, stock: 0, in_stock: 0 },
+        { lcsc: 3, stock: null, in_stock: 0 },
+        { lcsc: 4, stock: null, in_stock: 0 },
+        { lcsc: 5, stock: 2184, in_stock: 1 },
+        { lcsc: 1001, stock: 90, in_stock: 1 },
+      ])
+    }
+    expect(
+      db
+        .query(
+          "SELECT checked_at,expired FROM _jlcsearch_live_stock WHERE lcsc=1",
+        )
+        .get(),
+    ).toEqual({ checked_at: checked, expired: 1 })
   } finally {
     db.close()
   }
