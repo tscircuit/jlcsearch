@@ -144,7 +144,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       SYNC_SCOPE: ${{ github.event_name == 'schedule' && 'stock_and_price' || inputs.sync_scope || 'derived' }}
       RECOVER_MISSING_PARTS: ${{ github.event_name != 'workflow_dispatch' || inputs.recover_missing_parts }}
-      DERIVED_TABLES_LIST: ${{ inputs.derived_tables || 'microcontroller,optical_sensor,photo_diode,micro_usb_connector,barrel_jack,dram,ethernet_controller,psram,npu_chip,linux_capable_processor,stepper_motor_driver,buzzer' }}
+      DERIVED_TABLES_LIST: ${{ inputs.derived_tables || 'microcontroller,optical_sensor,camera_sensor,photo_diode,micro_usb_connector,barrel_jack,dram,ethernet_controller,psram,npu_chip,linux_capable_processor,stepper_motor_driver,buzzer' }}
       SMOKE_TEST_LCSC: ${{ inputs.smoke_test_lcsc || '7512' }}
 
     steps:
@@ -244,7 +244,7 @@ jobs:
         run: bun scripts/refresh-ethernet-controllers.ts
 
       - name: Refresh all optical sensor types from the live JLCPCB catalog
-        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,')
+        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,') || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',camera_sensor,')
         run: bun scripts/refresh-optical-sensors.ts
 
       - name: Refresh slide-switch stock directly from JLCPCB
@@ -371,7 +371,7 @@ jobs:
         if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
         env:
           SYNC_DERIVED_TABLES: "1"
-          DERIVED_TABLES_LIST: optical_sensor
+          DERIVED_TABLES_LIST: optical_sensor,camera_sensor
           REBUILD_DERIVED_TABLES: "0"
           SYNC_COMPONENT_CATALOG: "0"
           SYNC_SEARCH_INDEX: "0"
@@ -487,6 +487,8 @@ jobs:
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/components/list?search=C${SMOKE_TEST_LCSC}&json=true"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",optical_sensor,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/optical_sensors/list.json?sensor_type=Optical+Motion"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",camera_sensor,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/camera_sensors/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",stepper_motor_driver,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/stepper_motor_drivers/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",linux_capable_processor,"* ]]; then

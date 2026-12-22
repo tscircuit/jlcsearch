@@ -1,5 +1,7 @@
 import { Database } from "bun:sqlite"
+import { readFileSync } from "node:fs"
 import { createLiveStockWriter } from "./live-stock-observation"
+import { toCameraSensor } from "../lib/db/derivedtables/camera-sensor"
 import {
   getOpticalSensorType,
   opticalSensorTableSpec,
@@ -182,6 +184,21 @@ export async function fetchOpticalSensors(
   return [...rows.values()]
 }
 
+function createSensorUpsert(
+  db: Database,
+  table: "optical_sensor" | "camera_sensor",
+  columns: string[],
+) {
+  const insert = db.prepare(`INSERT INTO ${table} (${columns.join(",")})
+    VALUES (${columns.map(() => "?").join(",")})
+    ON CONFLICT(lcsc) DO UPDATE SET ${columns
+      .filter((c) => c !== "lcsc")
+      .map((c) => `${c}=excluded.${c}`)
+      .join(",")}`)
+  return (row: Record<string, string | number | null>) =>
+    insert.run(...columns.map((column) => row[column]))
+}
+
 export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
   if (!rows.length) throw new Error("Refusing an empty optical sensor refresh")
   db.transaction(() => {
@@ -197,34 +214,65 @@ export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
         `CREATE INDEX IF NOT EXISTS ${index.name} ON optical_sensor (${index.columns.join(",")})`,
       )
     }
+    // The live Image Sensors catalog includes parts missing from the archive.
+    // Reuse the same observations, including when starting with a stock-only DB.
+    db.exec(
+      readFileSync(
+        new URL(
+          "../cf-proxy/migrations/0030_camera_sensor.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    )
     const columns = Object.keys(rows[0])
-    const insert = db.prepare(`INSERT INTO optical_sensor (${columns.join(",")})
-      VALUES (${columns.map(() => "?").join(",")})
-      ON CONFLICT(lcsc) DO UPDATE SET ${columns
-        .filter((c) => c !== "lcsc")
-        .map((c) => `${c}=excluded.${c}`)
-        .join(",")}`)
+    const insert = createSensorUpsert(db, "optical_sensor", columns)
+    const insertCamera = createSensorUpsert(db, "camera_sensor", [
+      ...columns,
+      "resolution",
+      "shutter",
+    ])
+    const removeCamera = db.prepare("DELETE FROM camera_sensor WHERE lcsc = ?")
     const seen = new Set<number>()
     const writeStock = createLiveStockWriter(db)
     for (const row of rows) {
       if (seen.has(row.lcsc))
         throw new Error(`Duplicate optical sensor C${row.lcsc}`)
       seen.add(row.lcsc)
-      insert.run(...columns.map((c) => row[c as keyof OpticalSensorRow]))
+      insert(row)
+      const camera = toCameraSensor(row)
+      if (camera) insertCamera(camera)
+      else removeCamera.run(row.lcsc)
       writeStock(row.lcsc, row.stock)
     }
   })()
 }
 
 if (import.meta.main) {
+  const tables = process.env.DERIVED_TABLES_LIST?.split(",").map((table) =>
+    table.trim(),
+  )
+  const scope = process.env.SYNC_SCOPE
+  const derivedCamera = scope === "derived" && tables?.includes("camera_sensor")
+  const cameraOnly = derivedCamera && !tables?.includes("optical_sensor")
   const rows = await fetchOpticalSensors(
     fetch,
-    OPTICAL_CATALOG_SOURCES,
+    cameraOnly
+      ? OPTICAL_CATALOG_SOURCES.filter(
+          (source) => source.subcategory === "Image Sensors",
+        )
+      : OPTICAL_CATALOG_SOURCES,
     console.log,
   )
+  if (
+    (derivedCamera || scope === "full_catalog" || scope === "stock_only") &&
+    !rows.some(toCameraSensor)
+  )
+    throw new Error("Refusing an empty live camera sensor snapshot")
   // A listed, zero-stock navigation sensor must survive every refresh. This
   // specifically prevents the missing-PMW3360 regression from going unnoticed.
   if (
+    !cameraOnly &&
     !rows.some((row) => row.lcsc === 20612443 && row.mfr === "PMW3360DM-T2QU")
   ) {
     throw new Error("Live optical refresh is missing PMW3360 C20612443")

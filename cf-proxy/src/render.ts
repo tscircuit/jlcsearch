@@ -55,6 +55,7 @@ const routeLabels: Record<string, string> = {
   "/diodes/list": "Diodes",
   "/photo_diodes/list": "Photo Diodes",
   "/optical_sensors/list": "Optical Sensors",
+  "/camera_sensors/list": "Camera Sensors",
   "/dacs/list": "DACs",
   "/wifi_modules/list": "WiFi Modules",
   "/microcontrollers/list": "Microcontrollers",
@@ -890,6 +891,9 @@ export const renderD1TablePage = (
 
   if (rows.length > 0) {
     pageBody += renderTable(rows)
+  } else if (pathname === "/camera_sensors/list") {
+    pageBody +=
+      '<p class="mt-2">No camera sensors match these filters. <a href="/camera_sensors/list">Clear filters</a></p>'
   }
   pageBody += "</div>"
 

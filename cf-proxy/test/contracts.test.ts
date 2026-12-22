@@ -150,6 +150,27 @@ const routeCases: RouteCase[] = [
     filters: [stringEquals("package")],
   },
   {
+    name: "camera_sensors",
+    path: "/camera_sensors/list?json=true",
+    responseKey: "camera_sensors",
+    requiredFields: [
+      "lcsc",
+      "mfr",
+      "package",
+      "sensor_type",
+      "resolution",
+      "shutter",
+      "stock",
+      "price1",
+    ],
+    booleanFields: ["in_stock", "is_basic", "is_preferred"],
+    filters: [
+      stringEquals("sensor_type"),
+      stringEquals("resolution"),
+      stringEquals("package"),
+    ],
+  },
+  {
     name: "capacitors",
     path: "/capacitors/list?json=true",
     responseKey: "capacitors",

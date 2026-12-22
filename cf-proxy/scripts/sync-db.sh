@@ -35,6 +35,7 @@ DERIVED_TABLES=(
   boost_converter
   buck_boost_converter
   buzzer
+  camera_sensor
   capacitor
   dac
   diode

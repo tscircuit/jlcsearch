@@ -6,7 +6,7 @@ export const PUBLISHED_STOCK_CLEANUP_TABLES = new Set(
   `
   component_catalog search_index
   accelerometer adc analog_multiplexer barrel_jack battery_holder bjt_transistor
-  ble_chip ble_module boost_converter buck_boost_converter buzzer capacitor dac
+  ble_chip ble_module boost_converter buck_boost_converter buzzer camera_sensor capacitor dac
   diode dram ethernet_controller psram dimm_connector fpc_connector fpga fuse
   gas_sensor gyroscope header hdmi_port io_expander jst_connector lcd_display ldo
   led led_dot_matrix_display led_driver led_segment_display led_with_ic

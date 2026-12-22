@@ -13,13 +13,14 @@ const MOTION_SUBCATEGORIES = [
   "Optical Mouse Sensors",
   "Mouse Sensors",
 ]
+export const IMAGE_SENSOR_SUBCATEGORIES = ["Image Sensors", "Camera Sensors"]
 export const OPTICAL_SUBCATEGORIES = [
   ...MOTION_SUBCATEGORIES,
   "Optical Sensors",
   "Photodiodes",
   "Phototransistors",
   "Photoresistors",
-  "Image Sensors",
+  ...IMAGE_SENSOR_SUBCATEGORIES,
   "Fiber Optic/Laser Sensors",
   "Fiber Optic / Laser Sensors",
   "Photoelectric sensor",

@@ -144,6 +144,62 @@ test("refreshes stale stock while retaining other upstream types and rolls back 
   }
 })
 
+test("merges live camera listings with the same stock and prices as the optical page", () => {
+  const db = new Database(":memory:")
+  const camera = normalizeOpticalSensor(
+    product(890206, {
+      componentTypeEn: "Image Sensors",
+      componentModelEn: "AR0144CSSC20SUKA0-CPBR",
+      componentSpecificationEn: "ODCSP-69",
+      describe: "1280Hx800V CMOS Image Sensor",
+      attributes: [
+        {
+          attribute_name_en: "Features",
+          attribute_value_name: "Global shutter",
+        },
+      ],
+      stockCount: 85,
+    }),
+  )!
+  try {
+    mergeOpticalSensors(db, [camera, normalizeOpticalSensor(product())!])
+    expect(db.query("SELECT lcsc, stock FROM camera_sensor").all()).toEqual([
+      { lcsc: 890206, stock: 85 },
+    ])
+    mergeOpticalSensors(db, [
+      { ...camera, stock: 0, in_stock: 0, price1: 1.99 },
+    ])
+    expect(
+      db
+        .query(`SELECT lcsc, sensor_type, resolution, shutter,
+      stock, in_stock, price1 FROM camera_sensor`)
+        .all(),
+    ).toEqual([
+      {
+        lcsc: 890206,
+        sensor_type: "CMOS",
+        resolution: "1280x800",
+        shutter: "Global",
+        stock: 0,
+        in_stock: 0,
+        price1: 1.99,
+      },
+    ])
+    expect(
+      db
+        .query(
+          "SELECT sensor_type, stock, price1 FROM optical_sensor WHERE lcsc=890206",
+        )
+        .get(),
+    ).toEqual({ sensor_type: "Image Sensors", stock: 0, price1: 1.99 })
+    // A positive live reclassification should supersede the archive category.
+    mergeOpticalSensors(db, [{ ...camera, sensor_type: "Optical Motion" }])
+    expect(db.query("SELECT lcsc FROM camera_sensor").all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
 test("accepts optical categories with no live products when other categories are complete", async () => {
   let calls = 0
   const fetcher = (async (_url: any, init: any) => {

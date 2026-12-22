@@ -259,6 +259,60 @@ describe("buildDerivedSyncDatabase", () => {
     output.close()
   })
 
+  test("builds the camera category from image sensors with the D1 schema", async () => {
+    const { sourcePath, outputPath } = await createSourceDatabase()
+    const source = new Database(sourcePath)
+    source.exec(`
+      UPDATE jlc_components SET category = 'Sensors', subcategory = 'Image Sensors',
+        mfr = 'AR0144CSSC20SUKA0-CPBR', package = 'ODCSP-69', description = '',
+        attributes = '{"Sensor Type":"CMOS Image Sensor","Active Pixel Array":"1280Hx800V"}';
+      UPDATE lcsc_components SET attributes = '{"Features":"Global shutter"}';
+      INSERT INTO jlc_components VALUES (2, unixepoch(), 1, 1, 'Sensors',
+        'Ambient Light Sensors', 'BH1750FVI', 'SMD', 6, '', 'expand', 0,
+        unixepoch(), 'Ambient light sensor for cameras', '', 1200, '1-:0.5', '{}');
+    `)
+    source.close()
+    await buildDerivedSyncDatabase({
+      sourcePath,
+      outputPath,
+      tableNames: ["camera_sensor"],
+      logger: () => {},
+    })
+    const output = new Database(outputPath, { readonly: true })
+    const migrated = new Database(":memory:")
+    try {
+      expect(
+        output
+          .query(`SELECT mfr, package, sensor_type, resolution, shutter,
+        stock, price1, is_preferred FROM camera_sensor`)
+          .all(),
+      ).toEqual([
+        {
+          mfr: "AR0144CSSC20SUKA0-CPBR",
+          package: "ODCSP-69",
+          sensor_type: "CMOS",
+          resolution: "1280x800",
+          shutter: "Global",
+          stock: 250,
+          price1: 1.25,
+          is_preferred: 1,
+        },
+      ])
+      migrated.exec(
+        await Bun.file("cf-proxy/migrations/0030_camera_sensor.sql").text(),
+      )
+      for (const query of [
+        "SELECT name, upper(type), pk FROM pragma_table_info('camera_sensor') ORDER BY cid",
+        "SELECT name FROM pragma_index_list('camera_sensor') ORDER BY name",
+      ]) {
+        expect(migrated.query(query).all()).toEqual(output.query(query).all())
+      }
+    } finally {
+      migrated.close()
+      output.close()
+    }
+  })
+
   test("builds optical navigation sensors from mixed source-db-v2 categories", async () => {
     const { sourcePath, outputPath } = await createSourceDatabase()
     const source = new Database(sourcePath)
