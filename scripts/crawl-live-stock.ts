@@ -1,4 +1,5 @@
 import { restoreClearedStock } from "./restore-cleared-stock"
+import { invalidateStockCache } from "./invalidate-stock-cache"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -568,7 +569,7 @@ async function main() {
     )
     return
   }
-  await runLiveStockCrawl()
+  await runLiveStockCrawl().finally(invalidateStockCache)
 }
 
 export async function runLiveStockCrawl({

@@ -121,3 +121,29 @@ describe("CacheService", () => {
     })
   })
 })
+
+it("keeps late writes in the old inventory generation and preserves other caches", async () => {
+  const env = createTestEnv()
+  const cache = new CacheService(env.CACHE_KV)
+  const search = new URL("https://example.com/api/search?q=motor")
+  const html = new URL("https://example.com/components/list?__format=html")
+  const filters = new URL("https://example.com/_filter-options/v1/motor")
+  const before = await cache.forResponse(search)
+  await before.put(search, Response.json({ stock: 10500 }))
+  await cache.put(filters, Response.json(["SMD"]))
+
+  await cache.invalidateStock()
+  const after = await cache.forResponse(search)
+  expect((await after.get(search)).type).toBe("miss")
+  await after.put(search, Response.json({ stock: 0 }))
+  await before.put(search, Response.json({ stock: 10500 }))
+  await before.put(html, new Response("10500"))
+
+  const next = new CacheService(env.CACHE_KV)
+  expect(await (await next.forResponse(search)).get(search)).toMatchObject({
+    type: "fresh",
+    entry: { body: '{"stock":0}' },
+  })
+  expect((await (await next.forResponse(html)).get(html)).type).toBe("miss")
+  expect((await next.get(filters)).type).toBe("fresh")
+})

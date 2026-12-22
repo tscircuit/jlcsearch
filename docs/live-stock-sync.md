@@ -49,5 +49,8 @@ Keep the `production-d1-sync` lock for shared staging writes.
 bun scripts/crawl-live-stock.ts --probe
 ```
 
-The client caches responses for five minutes. KV allows 15 minutes of
-fresh data and up to one hour of stale fallback.
+## Inventory response cache
+
+Staff and scheduled writes rotate the inventory cache key. Changes can take
+time to propagate. Exact LCSC reads bypass the cache. Listings stay fresh
+for 15 minutes with up to an hour of stale fallback.

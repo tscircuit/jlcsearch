@@ -11,6 +11,7 @@ export async function refreshPartPrice(
   db: D1Database,
   lcsc: number,
   request: Request,
+  invalidateStock: () => Promise<void>,
 ): Promise<Response | null> {
   const error = (status: number, error_code: string) => {
     const headers = new Headers({ "cache-control": "no-store" })
@@ -110,6 +111,13 @@ export async function refreshPartPrice(
   } catch (cause) {
     logD1OperationError("refresh_part_price", cause)
     return error(503, "price_save_failed")
+  }
+  // A confirmed miss and a stock-only check also changed the listings.
+  try {
+    await invalidateStock()
+  } catch (cause) {
+    logD1OperationError("invalidate_stock_cache", cause)
+    return error(503, "stock_cache_refresh_failed")
   }
   if (!part) return error(404, "part_not_found")
   if (!part.price_tiers) return error(502, "jlcpcb_price_unavailable")
