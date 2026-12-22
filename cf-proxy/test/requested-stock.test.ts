@@ -174,14 +174,12 @@ describe("exact BOM availability", () => {
           })
       const perform = () => lookup(refresh, "POST", "test-session")
       const checkPublished = async (stock: number | null) => {
-        const broad = await (
-          await lookup("/api/search?cachebust=1")
-        ).json<any>()
+        const broad = await (await lookup("/api/search")).json<any>()
         expect(
           broad.components.map((row: { stock: number }) => row.stock),
         ).toEqual(stock ? [stock] : [])
         const category = await (
-          await lookup("/accelerometers/list.json?cachebust=1")
+          await lookup("/accelerometers/list.json")
         ).json<any>()
         expect(category.accelerometers).toMatchObject([
           {
@@ -235,6 +233,19 @@ describe("exact BOM availability", () => {
           componentCode: "C2060769",
           componentModelEn: "INA240A1DR",
           stockCount: 14303,
+        }
+        // Prime both normal cache keys before the staff correction.
+        for (const route of ["/api/search", "/accelerometers/list.json"]) {
+          const first = await lookup(route)
+          expect(first.headers.get("cache-control")).toBe("no-cache")
+          const body = await first.json<any>()
+          expect((body.components ?? body.accelerometers)[0]).toMatchObject({
+            stock: 10500,
+            is_stock_stale: true,
+          })
+          const hit = await lookup(route)
+          expect(hit.headers.get("x-cache")).toBe("HIT")
+          await hit.text()
         }
         role(200, { is_tscircuit_staff: true })
         supplier([

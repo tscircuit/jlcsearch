@@ -1,3 +1,4 @@
+import { invalidateStockCache } from "./invalidate-stock-cache"
 import { remoteExecute, type Execute } from "./crawl-live-stock"
 import {
   STOCK_SYNC_TARGETS_QUERY,
@@ -73,12 +74,14 @@ export async function refreshRequestedStock({
   fetcher = fetch,
   now = () => Math.floor(Date.now() / 1000),
   pause = () => Bun.sleep(500),
+  onPublish,
 }: {
   execute: Execute
   targets: StockSyncTarget[]
   fetcher?: Parameters<typeof fetchExactStock>[1]
   now?: () => number
   pause?: () => Promise<unknown>
+  onPublish?: () => void
 }) {
   const requests: StockRequest[] = await execute(REQUESTED_STOCK_QUERY)
   const report: {
@@ -143,6 +146,7 @@ export async function refreshRequestedStock({
     // lookup failure. Stock updates use the existing all-category sync policy.
     await execute(`${observations.length ? requestedStockUpdates(observations, targets) : ""}
       ${updates.join("\n")}`)
+    if (observations.length) onPublish?.()
   }
   return report
 }
@@ -169,9 +173,15 @@ if (import.meta.main) {
   const targets = stockSyncTargetsFromSchema(
     await remoteExecute(STOCK_SYNC_TARGETS_QUERY),
   )
+  let published = false
   const report = await refreshRequestedStock({
     execute: remoteExecute,
     targets,
+    onPublish: () => {
+      published = true
+    },
+  }).finally(async () => {
+    if (published) await invalidateStockCache()
   })
   await Bun.write(
     process.env.REQUESTED_STOCK_REPORT_PATH || "requested-stock-report.json",

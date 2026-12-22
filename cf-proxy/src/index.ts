@@ -432,13 +432,14 @@ async function handleCachedD1Response(
   cacheUrl: URL,
   origin: string | null,
   ctx: ExecutionContext,
-  cache: CacheService,
+  sharedCache: CacheService,
   producer: () => Promise<Response>,
   options: {
     cacheBust?: boolean
     legacyCacheUrl?: URL
   } = {},
 ): Promise<Response> {
+  const cache = await sharedCache.forResponse(cacheUrl)
   let cacheResult = await cache.get(cacheUrl)
   // Reuse pre-normalization entries during rollout. Refreshes write the new key;
   // reading an old entry preserves its age and the existing freshness limits.
@@ -539,7 +540,9 @@ async function tryD1Route(
     const lcsc = exactLcsc(query)
     if (lcsc !== null) {
       if (request.method === "POST") {
-        const failure = await refreshPartPrice(env.DB, lcsc, request)
+        const failure = await refreshPartPrice(env.DB, lcsc, request, () =>
+          cache.invalidateStock(),
+        )
         if (failure) return failure
       } else {
         // Record exact demand even when an older empty response was cached.

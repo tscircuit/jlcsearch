@@ -173,7 +173,7 @@ test("a background refresh keeps the exact unit price when JLCPCB returns only t
       method: "POST",
       headers: { authorization: "Bearer test-session" },
     })
-    expect(await refreshPartPrice(d1, lcsc, request)).toBeNull()
+    expect(await refreshPartPrice(d1, lcsc, request, async () => {})).toBeNull()
     expect((await readRequestedStock(d1, lcsc))?.price).toBe(4.8621)
 
     // Age the observation enough for the scheduled job to select it again.
@@ -497,6 +497,7 @@ test("a substitute or malformed empty page cannot clear existing stock", async (
   try {
     insertPart(db, 7519, 10500)
     await requestStock(d1, 7519)
+    let publications = 0
     for (const result of [
       reply(10500),
       reply(0, "C75190"),
@@ -512,7 +513,12 @@ test("a substitute or malformed empty page cannot clear existing stock", async (
         targets,
         pause: async () => {},
         fetcher: async () => result,
+        onPublish: () => {
+          publications++
+        },
       })
+      // Only the initial valid response should invalidate the cache.
+      expect(publications).toBe(1)
       expect(report[0].unknown).toBeUndefined()
       expect(await readRequestedStock(d1, 7519)).toMatchObject({
         stock: 10500,
@@ -601,7 +607,12 @@ test.each([
             method: "POST",
             headers: { authorization: "Bearer test-session" },
           })
-          const response = await refreshPartPrice(d1, 7519, request)
+          const response = await refreshPartPrice(
+            d1,
+            7519,
+            request,
+            async () => {},
+          )
           expect(response?.status).toBe(502)
         },
       })
