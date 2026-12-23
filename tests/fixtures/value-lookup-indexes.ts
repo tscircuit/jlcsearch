@@ -38,8 +38,7 @@ export const indexDefinitions = (sqlite: Database) =>
       sql.toLowerCase().replace(/if not exists|["`\s]/g, ""),
     ])
 
-export const openDatabase = () => {
-  const sqlite = new Database(":memory:")
+export const openDatabase = (sqlite = new Database(":memory:")) => {
   const queries: Array<{ sql: string; parameters: readonly unknown[] }> = []
   const db = new Kysely<any>({
     dialect: new BunSqliteDialect({ database: sqlite }),
