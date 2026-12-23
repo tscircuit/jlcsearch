@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite"
 import { expect, spyOn, test } from "bun:test"
+import { createStockSyncBatchSql } from "../scripts/generate-stock-sync-sql"
 import { refreshPartPrice } from "../cf-proxy/src/refresh-part-price"
 import {
   exactLcsc,
@@ -245,15 +246,94 @@ test("BOM demand restores stock in all tables, preserves true zero, and survives
   }
 })
 
+test("a recent exact count cannot reappear after a category miss and a verified zero", async () => {
+  const { db, d1, targets } = await fixture()
+  try {
+    const now = Math.floor(Date.now() / 1000)
+    insertPart(db, 7519, 100)
+    db.query(
+      "INSERT INTO _jlcsearch_requested_parts(lcsc,requested_at,verified_at,component_json) VALUES(7519,?1,?1,?2)",
+    ).run(now - 120, JSON.stringify({ stock: 100 }))
+    expect((await readRequestedStock(d1, 7519))?.stock).toBe(100)
+    for (const [stock, checked] of [
+      [null, now - 60],
+      [0, now],
+    ] as const) {
+      db.exec(
+        createStockSyncBatchSql(
+          [{ lcsc: 7519, stock, stock_checked_at: checked }],
+          targets,
+          true,
+        ),
+      )
+      expect(
+        db.query("SELECT stock FROM component_catalog WHERE lcsc=7519").get(),
+      ).toEqual({ stock })
+      expect(await readRequestedStock(d1, 7519)).toMatchObject({
+        stock,
+        stock_checked_at: new Date(checked * 1000).toISOString(),
+      })
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test.each([{ list: [] }, { list: null }])(
+  "only confirmed absence clears four-day-old stock (%j)",
+  async ({ list }) => {
+    const { db, d1, targets, execute } = await fixture()
+    try {
+      const now = Math.floor(Date.now() / 1000)
+      insertPart(db, 7519, 100)
+      await requestStock(d1, 7519)
+      const refresh = (fetcher: () => Promise<Response>, at = now) =>
+        refreshRequestedStock({
+          execute,
+          targets,
+          fetcher,
+          now: () => at,
+          pause: async () => {},
+        })
+      await refresh(async () => reply(100), now - 4 * 86400)
+      await refresh(async () => reply(0, "C75190"), now - 7200)
+      expect(await readRequestedStock(d1, 7519)).toMatchObject({
+        stock: 100,
+        stock_checked_at: new Date((now - 4 * 86400) * 1000).toISOString(),
+      })
+      const report = await refresh(async () =>
+        Response.json({
+          code: 200,
+          data: { componentPageInfo: { total: 0, list } },
+        }),
+      )
+      expect(report[0].unknown).toBe(true)
+      expect(await readRequestedStock(d1, 7519)).toMatchObject({
+        stock: null,
+        stock_checked_at: new Date(now * 1000).toISOString(),
+      })
+      for (const { name } of targets)
+        expect(
+          db
+            .query('SELECT stock,in_stock FROM "' + name + '" WHERE lcsc=7519')
+            .get(),
+        ).toEqual({ stock: null, in_stock: 0 })
+    } finally {
+      db.close()
+    }
+  },
+)
+
 test.each([
-  ["fresh exact zero", 2, 1, 500, 0, 0, 2],
+  ["a restock after a recent exact zero", 2, 1, 500, 0, 500, 1],
   ["a newer live quantity", 8, 1, 500, 0, 500, 1],
   ["a newer confirmed zero", 8, 1, 0, 0, 0, 1],
   ["a newer unknown observation", 8, 1, null, 0, null, 1],
-  ["the same verification copied to both tables", 8, 8, 0, 0, null, 8],
-  ["an older observation", 8, 9, 500, 0, null, 8],
-  ["an expired observation", 96, 75, 500, 0, null, 96],
-  ["an observation marked expired", 8, 1, 500, 1, null, 8],
+  ["the same verification copied to both tables", 8, 8, 0, 0, 0, 8],
+  ["an older observation", 8, 9, 500, 0, 0, 8],
+  ["an expired observation", 96, 75, 500, 0, 500, 75],
+  ["an observation marked expired", 8, 1, 500, 1, 500, 1],
+  ["a confirmed absence after expiry", 96, 75, null, 1, null, 75],
 ] as const)(
   "exact lookup handles %s",
   async (_, exactAge, liveAge, liveStock, expired, stock, resultAge) => {
@@ -279,7 +359,7 @@ test.each([
   },
 )
 
-test("expired observations stay unknown after a failed refresh; failed IDs cannot starve later requests", async () => {
+test("a failed refresh keeps the last verified count and allows later requests", async () => {
   const { db, execute, targets, d1 } = await fixture()
   try {
     for (const id of [7519, 11702]) await requestStock(d1, id)
@@ -299,7 +379,7 @@ test("expired observations stay unknown after a failed refresh; failed IDs canno
     })
     expect(report.find((r) => r.lcsc === 7519)?.error).toContain("timeout")
     expect(report.find((r) => r.lcsc === 11702)?.stock).toBe(21744064)
-    expect(await readRequestedStock(d1, 7519)).toMatchObject({ stock: null })
+    expect(await readRequestedStock(d1, 7519)).toMatchObject({ stock: 35904 })
     expect(
       db
         .query(

@@ -182,12 +182,30 @@ jobs:
             exit 1
           fi
 
+      - name: Include pressure sensors in automatic builds and catalog or stock replacements
+        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        run: |
+          # Keep archive-only parts when the live refresh replaces the D1 table.
+          tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
+          if [[ ",${tables}," != *",pressure_sensor,"* ]]; then
+            echo "DERIVED_TABLES_LIST=${tables},pressure_sensor" >> "$GITHUB_ENV"
+          fi
+
       - name: Install database pipeline dependencies
         run: bun install
 
       - name: Install Cloudflare worker dependencies
         working-directory: cf-proxy
         run: bun install --frozen-lockfile
+
+      - name: Include humidity sensors in automatic builds and catalog or stock replacements
+        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        run: |
+          # Keep archive-only parts when the live refresh replaces the D1 table.
+          tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
+          if [[ ",${tables}," != *",humidity_sensor,"* ]]; then
+            echo "DERIVED_TABLES_LIST=${tables},humidity_sensor" >> "$GITHUB_ENV"
+          fi
 
       - name: Generate daily database cache key
         id: cache-date
@@ -239,6 +257,10 @@ jobs:
         if: env.SYNC_SCOPE == 'derived' && contains(format(',{0},', env.DERIVED_TABLES_LIST), ',oled_display,')
         run: bun scripts/refresh-oled-displays.ts
 
+      - name: Refresh pressure sensors from the live JLCPCB catalog
+        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',pressure_sensor,')
+        run: bun scripts/refresh-pressure-sensors.ts
+
       - name: Refresh Ethernet controllers from the live JLCPCB category
         if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',ethernet_controller,')
         run: bun scripts/refresh-ethernet-controllers.ts
@@ -250,6 +272,10 @@ jobs:
       - name: Refresh slide-switch stock directly from JLCPCB
         if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',switch,')
         run: bun scripts/refresh-slide-switch-stock.ts
+
+      - name: Refresh humidity sensors from the live JLCPCB catalog
+        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',humidity_sensor,')
+        run: bun scripts/refresh-humidity-sensors.ts
 
       - name: Verify prepared derived tables
         run: |
@@ -357,6 +383,16 @@ jobs:
           RETRY_BASE_DELAY_SECONDS: ${{ env.SYNC_SCOPE == 'full_catalog' && '20' || '30' }}
         run: bash ./cf-proxy/scripts/sync-db.sh
 
+      - name: Sync live pressure sensors during catalog and stock refreshes
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        env:
+          SYNC_DERIVED_TABLES: "1"
+          DERIVED_TABLES_LIST: pressure_sensor
+          REBUILD_DERIVED_TABLES: "0"
+          SYNC_COMPONENT_CATALOG: "0"
+          SYNC_SEARCH_INDEX: "0"
+        run: bash ./cf-proxy/scripts/sync-db.sh
+
       - name: Sync live Ethernet controllers during catalog and stock refreshes
         if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
         env:
@@ -372,6 +408,16 @@ jobs:
         env:
           SYNC_DERIVED_TABLES: "1"
           DERIVED_TABLES_LIST: optical_sensor,camera_sensor
+          REBUILD_DERIVED_TABLES: "0"
+          SYNC_COMPONENT_CATALOG: "0"
+          SYNC_SEARCH_INDEX: "0"
+        run: bash ./cf-proxy/scripts/sync-db.sh
+
+      - name: Sync live humidity sensors during catalog and stock refreshes
+        if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+        env:
+          SYNC_DERIVED_TABLES: "1"
+          DERIVED_TABLES_LIST: humidity_sensor
           REBUILD_DERIVED_TABLES: "0"
           SYNC_COMPONENT_CATALOG: "0"
           SYNC_SEARCH_INDEX: "0"
@@ -493,10 +539,14 @@ jobs:
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/stepper_motor_drivers/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",linux_capable_processor,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/linux_capable_processors/list.json"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",pressure_sensor,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/pressure_sensors/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",npu_chip,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/npu_chips/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",barrel_jack,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/barrel_jacks/list.json"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",humidity_sensor,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/humidity_sensors/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",micro_usb_connector,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/micro_usb_connectors/list.json"
             else

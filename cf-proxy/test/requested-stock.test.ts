@@ -188,7 +188,7 @@ describe("exact BOM availability", () => {
         "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
       ).run()
       expect((await request("C5981428")).components[0]).toMatchObject({
-        stock: null,
+        stock: 547,
         price: null,
       })
       const list = async (suffix = "") => {
@@ -206,7 +206,7 @@ describe("exact BOM availability", () => {
       // A part absent from the imported catalog is still available by exact ID.
       expect((await list()).components[0]).toMatchObject({
         lcsc: 5981428,
-        stock: null,
+        stock: 547,
         price: "",
       })
       expect((await list("&package=wrong")).components).toEqual([])
@@ -214,10 +214,10 @@ describe("exact BOM availability", () => {
         "INSERT INTO search_index (lcsc,mfr,stock,package,price,price1) VALUES (5981428,'new part',487,'BGA','1-:0.8',0.8)",
       ).run()
       // An expired observation must not resurrect the catalog's older 487 units.
-      expect((await list()).components[0].stock).toBeNull()
-      expect(
-        (await request("C5981428&package=BGA")).components[0].stock,
-      ).toBeNull()
+      expect((await list()).components[0].stock).toBe(547)
+      expect((await request("C5981428&package=BGA")).components[0].stock).toBe(
+        547,
+      )
       await env.DB.prepare(
         "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch(), component_json=? WHERE lcsc=5981428",
       )
@@ -242,12 +242,12 @@ describe("exact BOM availability", () => {
         "UPDATE _jlcsearch_requested_parts SET verified_at=unixepoch()-86401 WHERE lcsc=5981428",
       ).run()
       expect((await list()).components[0]).toMatchObject({
-        stock: null,
+        stock: 547,
         price: "1-:0.8",
       })
       expect((await list()).components[0].price_source).toBeUndefined()
       expect((await request("C5981428")).components[0]).toMatchObject({
-        stock: null,
+        stock: 547,
         price: 0.8,
       })
       expect((await request("C5981428&package=BGA")).components[0].price).toBe(

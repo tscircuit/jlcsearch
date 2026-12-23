@@ -49,6 +49,7 @@ DERIVED_TABLES=(
   gas_sensor
   gyroscope
   header
+  humidity_sensor
   hdmi_port
   io_expander
   jst_connector
@@ -69,6 +70,7 @@ DERIVED_TABLES=(
   photo_diode
   optical_sensor
   potentiometer
+  pressure_sensor
   relay
   stepper_motor_driver
   resistor

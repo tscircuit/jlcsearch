@@ -7,6 +7,7 @@ describe("render helpers", () => {
     const html = renderHomePage()
 
     expect(html).toContain("JLCPCB In-Stock Parts Engine (Unofficial)")
+    expect(html).toContain('aria-label="Filter categories"')
     expect(html).toContain("/led_with_ic/list")
     expect(html).toContain("/lcd_drivers/list")
     expect(html).toContain("/tft_display_drivers/list")
@@ -28,13 +29,24 @@ describe("render helpers", () => {
     expect(html).toContain("/dimm_connectors/list")
     expect(html).toContain("/sodimm_connectors/list")
     expect(html).toContain("/micro_usb_connectors/list")
+    expect(html).toContain('href="/humidity_sensors/list">Humidity Sensors</a>')
     expect(html).toContain("/hdmi_ports/list")
+    expect(html).toContain('href="/pressure_sensors/list">Pressure Sensors</a>')
     expect(html).toContain("/photo_diodes/list")
     expect(html).toContain('href="/optical_sensors/list">Optical Sensors</a>')
     expect(html).toContain('href="/camera_sensors/list">Camera Sensors</a>')
     expect(html).toContain("/npu_chips/list")
     expect(html).toContain("/linux_capable_processors/list")
     expect(html).toContain("Linux-capable Processors")
+  })
+
+  it("offers category filtering only on populated category lists", () => {
+    const rows = [{ category: "Sensors", subcategory: "Humidity" }]
+    const render = (categories: typeof rows) =>
+      renderD1TablePage("/categories/list", { categories }, {})
+
+    expect(render(rows)).toContain('aria-label="Filter categories"')
+    expect(render([])).not.toContain('aria-label="Filter categories"')
   })
 
   it("renders the Linux-capable Processors page, filters, and JSON API link", () => {

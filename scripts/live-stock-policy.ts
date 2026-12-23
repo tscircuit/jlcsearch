@@ -16,13 +16,11 @@ export interface LiveStockRow {
 export const sqlString = (value: string | null | undefined) =>
   value == null ? "NULL" : `'${value.replaceAll("'", "''")}'`
 
-// An expired or explicitly missing observation must remain unknown; it must
-// never fall back to an older positive quantity in an imported snapshot.
+// Age only changes freshness. A verified zero or explicit absence must also
+// win over any stock in an imported snapshot.
 export const effectiveStockSql = (lcsc: string, fallback: string) => `CASE
   WHEN EXISTS (SELECT 1 FROM _jlcsearch_live_stock WHERE lcsc = ${lcsc})
-  THEN (SELECT CASE WHEN checked_at >= unixepoch() -
-    (SELECT max_age_seconds FROM _jlcsearch_stock_policy WHERE id = 1)
-    THEN observed_stock ELSE NULL END FROM _jlcsearch_live_stock WHERE lcsc = ${lcsc})
+  THEN (SELECT observed_stock FROM _jlcsearch_live_stock WHERE lcsc = ${lcsc})
   WHEN unixepoch() < (SELECT grace_until FROM _jlcsearch_stock_policy WHERE id = 1)
   THEN ${fallback} ELSE NULL END`
 
