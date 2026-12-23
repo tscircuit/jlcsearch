@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { cameraSensorTableSpec } from "lib/db/derivedtables/camera-sensor"
+import {
+  cameraTableSpec,
+  imageSensorTableSpec,
+} from "lib/db/derivedtables/imaging"
 
 const part = (overrides: Record<string, unknown>) =>
   ({
@@ -16,13 +19,13 @@ const part = (overrides: Record<string, unknown>) =>
     ...overrides,
   }) as any
 
-test("extracts camera specs without mistaking pixel or package dimensions for resolution", () => {
+test("extracts image sensor specs without mistaking pixel or package dimensions for resolution", () => {
   const attributes = {
     "Sensor Type": "CMOS Image Sensor",
     "Active Pixel Array": "1280Hx800V",
     Features: "Regional image control、Global shutter",
   }
-  const rows = cameraSensorTableSpec.mapToTable([
+  const rows = imageSensorTableSpec.mapToTable([
     part({ extra: JSON.stringify({ attributes }) }),
     part({
       mfr: "UNSPECIFIED-CCD",
@@ -71,7 +74,7 @@ test("extracts camera specs without mistaking pixel or package dimensions for re
 })
 
 test("uses documented active pixels for sparse catalog entries and preserves supplied specs", () => {
-  const rows = cameraSensorTableSpec.mapToTable([
+  const rows = imageSensorTableSpec.mapToTable([
     part({ mfr: "TCD1254GFG(8Z,AA2)" }),
     part({ mfr: "IMX678-AAQR1-G", extra: '{"attributes":"broken"}' }),
     part({ mfr: "AR0143ATSC00XUEA1-DPBR", description: "1344Hx968V" }),
@@ -90,16 +93,28 @@ test("uses documented active pixels for sparse catalog entries and preserves sup
 })
 
 test("distinguishes camera modules and area sensors from single and three-row scanners", () => {
-  const rows = cameraSensorTableSpec.mapToTable([
+  const parts = [
     part({ mfr: "S13131-1536(DYWH)" }),
     part({ mfr: "UPD8874CY-A", description: "10800Hx3V CCD Image Sensor" }),
     part({ mfr: "CAM-5G0-079CLR", package: "-" }),
     part({ mfr: "LCKFB-GC2093-200W-MIPI-AF-V1", package: "" }),
     part({ mfr: "IMX377CQT", package: "LGA-98" }),
-  ])
-  expect(rows).toMatchObject([
+  ]
+  expect(imageSensorTableSpec.mapToTable(parts)).toMatchObject([
     { array_type: "Linear", resolution: "1536x1" },
     { array_type: "Linear", resolution: "10800x3" },
+    null,
+    null,
+    {
+      array_type: "Area",
+      sensor_type: "CMOS",
+      package: "LGA-98",
+      resolution: "4024x3036",
+    },
+  ])
+  expect(cameraTableSpec.mapToTable(parts)).toMatchObject([
+    null,
+    null,
     {
       array_type: "Area",
       sensor_type: "CMOS",
@@ -112,13 +127,36 @@ test("distinguishes camera modules and area sensors from single and three-row sc
       package: "Module",
       resolution: "1920x1080",
     },
-    {
-      array_type: "Area",
-      sensor_type: "CMOS",
-      package: "LGA-98",
-      resolution: "4024x3036",
-    },
+    null,
   ])
+})
+
+test("separates assembled cameras from sensors even when both use chip packages", () => {
+  const parts = [
+    part({ mfr: "OVM6211-RADA", package: "BGA" }),
+    part({ mfr: "OVM7692-RAAA", package: "CSP-25" }),
+    part({ mfr: "OV2640 Camera Board", source_subcategory: "Sensor Modules" }),
+    part({ mfr: "OV2640", package: "CSP" }),
+    part({ mfr: "IMX335LQN-C", source_subcategory: "Sensor Modules" }),
+    part({ mfr: "X1", description: "Autofocus Camera Module" }),
+    part({ mfr: "X2", package: "Module" }),
+    part({ mfr: "X3", source_subcategory: "Camera Boards" }),
+  ]
+  const cameras = cameraTableSpec.mapToTable(parts)
+  expect(cameras[0]).toMatchObject({ package: "BGA" })
+  expect(cameras.map((row) => row?.mfr ?? null)).toEqual([
+    "OVM6211-RADA",
+    "OVM7692-RAAA",
+    "OV2640 Camera Board",
+    null,
+    null,
+    "X1",
+    "X2",
+    "X3",
+  ])
+  expect(
+    imageSensorTableSpec.mapToTable(parts).map((row) => row?.mfr ?? null),
+  ).toEqual([null, null, null, "OV2640", "IMX335LQN-C", null, null, null])
 })
 
 test("excludes navigation ICs, unrelated optical parts, accessories and misclassified chips", () => {
@@ -127,11 +165,17 @@ test("excludes navigation ICs, unrelated optical parts, accessories and misclass
     { source_subcategory: "Sensor Modules", mfr: "Motion detector" },
     { source_subcategory: "Ambient Light Sensors" },
     { description: "Lens for CMOS image sensor" },
+    { description: "Camera module connector" },
+    { description: "Adapter for camera module" },
+    { mfr: "OVP0921-RADA" },
+    { mfr: "XS5013" },
+    { mfr: "TR-EVO-MINI-I2C" },
     { mfr: "74VHC32FT(BJ)", description: "TSSOP14B Logic Gates ROHS" },
     { mfr: "74VHC163FT(BJ)", description: "Counters, Dividers ROHS" },
     { mfr: "OV00491-B69G-1C", description: "BGA-169(7x7) Image Sensors ROHS" },
     { mfr: "ADSD3500BCBZRL7", description: "Image Sensors ROHS" },
   ]) {
-    expect(cameraSensorTableSpec.mapToTable([part(candidate)])).toEqual([null])
+    expect(imageSensorTableSpec.mapToTable([part(candidate)])).toEqual([null])
+    expect(cameraTableSpec.mapToTable([part(candidate)])).toEqual([null])
   }
 })

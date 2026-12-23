@@ -11,7 +11,10 @@ import { bleChipTableSpec } from "lib/db/derivedtables/ble-chip"
 import { bleModuleTableSpec } from "lib/db/derivedtables/ble-module"
 import { boostConverterTableSpec } from "lib/db/derivedtables/boost_converter"
 import { buckBoostConverterTableSpec } from "lib/db/derivedtables/buck_boost_converter"
-import { cameraSensorTableSpec } from "lib/db/derivedtables/camera-sensor"
+import {
+  cameraTableSpec,
+  imageSensorTableSpec,
+} from "lib/db/derivedtables/imaging"
 import { capacitorTableSpec } from "lib/db/derivedtables/capacitor"
 import { dacTableSpec } from "lib/db/derivedtables/dac"
 import { diodeTableSpec } from "lib/db/derivedtables/diode"
@@ -115,7 +118,8 @@ export const DERIVED_TABLES: DerivedTableSpec<any>[] = [
   pcieM2ConnectorTableSpec,
   photoDiodeTableSpec,
   opticalSensorTableSpec,
-  cameraSensorTableSpec,
+  cameraTableSpec,
+  imageSensorTableSpec,
   jstConnectorTableSpec,
   wireToBoardConnectorTableSpec,
   springClampTerminalBlockTableSpec,

@@ -57,7 +57,8 @@ const routeLabels: Record<string, string> = {
   "/photo_diodes/list": "Photo Diodes",
   "/pressure_sensors/list": "Pressure Sensors",
   "/optical_sensors/list": "Optical Sensors",
-  "/camera_sensors/list": "Camera Sensors",
+  "/cameras/list": "Cameras",
+  "/image_sensors/list": "Image Sensors",
   "/dacs/list": "DACs",
   "/wifi_modules/list": "WiFi Modules",
   "/microcontrollers/list": "Microcontrollers",
@@ -758,7 +759,10 @@ const renderGenericFilters = (
       return `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`
     })
     .join(" ")
-  return `<form method="GET" class="flex flex-row flex-wrap gap-4">${inputs}<button type="submit">Filter</button></form>${helpText}${shortcuts}`
+  const related = config.relatedPath
+    ? ` · <a href="${escapeHtml(config.relatedPath)}">Browse ${escapeHtml(routeLabels[config.relatedPath])}</a>`
+    : ""
+  return `<form method="GET" class="flex flex-row flex-wrap gap-4">${inputs}<button type="submit">Filter</button></form>${helpText}${shortcuts}${related}`
 }
 
 const renderComponentsFilters = (

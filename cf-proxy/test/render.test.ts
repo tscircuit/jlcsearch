@@ -34,9 +34,13 @@ describe("render helpers", () => {
     expect(html).toContain('href="/pressure_sensors/list">Pressure Sensors</a>')
     expect(html).toContain("/photo_diodes/list")
     expect(html).toContain('href="/optical_sensors/list">Optical Sensors</a>')
-    expect(html).toContain('href="/camera_sensors/list">Camera Sensors</a>')
+    expect(html).toContain('href="/cameras/list">Cameras</a>')
+    expect(html).toContain('href="/image_sensors/list">Image Sensors</a>')
+    expect(html).toContain(
+      'title="Camera Modules, Camera Boards" href="/cameras/list"',
+    )
     expect(html).toMatch(
-      /title="[^"]*CMOS Sensors[^"]*Image Sensors[^"]*" href="\/camera_sensors\/list"/,
+      /title="[^"]*CMOS Sensors[^"]*Image Sensors[^"]*" href="\/image_sensors\/list"/,
     )
     expect(html).toContain("/npu_chips/list")
     expect(html).toContain("/linux_capable_processors/list")

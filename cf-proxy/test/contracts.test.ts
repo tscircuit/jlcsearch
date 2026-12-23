@@ -149,10 +149,10 @@ const routeCases: RouteCase[] = [
     requiredFields: ["lcsc", "mfr", "package"],
     filters: [stringEquals("package")],
   },
-  {
-    name: "camera_sensors",
-    path: "/camera_sensors/list?json=true",
-    responseKey: "camera_sensors",
+  ...["cameras", "image_sensors"].map((name) => ({
+    name,
+    path: `/${name}/list?json=true`,
+    responseKey: name,
     requiredFields: [
       "lcsc",
       "mfr",
@@ -172,7 +172,7 @@ const routeCases: RouteCase[] = [
       stringEquals("shutter"),
       stringEquals("package"),
     ],
-  },
+  })),
   {
     name: "capacitors",
     path: "/capacitors/list?json=true",

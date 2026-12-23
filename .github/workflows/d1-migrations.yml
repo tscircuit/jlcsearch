@@ -182,12 +182,19 @@ jobs:
             exit 1
           fi
 
-      - name: Include sensor archives in automatic builds and catalog or stock replacements
-        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+      - name: Include related sensor archives
         run: |
-          # Keep archive-only parts when the live refresh replaces the D1 table.
           tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
-          for table in pressure_sensor humidity_sensor camera_sensor; do
+          if [[ "${GITHUB_EVENT_NAME}" == "push" || "${SYNC_SCOPE}" == "full_catalog" || "${SYNC_SCOPE}" == "stock_only" ]]; then
+            # Keep archive-only parts when the live refresh replaces the D1 tables.
+            required=(pressure_sensor humidity_sensor camera image_sensor)
+          elif [[ "${SYNC_SCOPE}" == "derived" && ( ",${tables}," == *",camera,"* || ",${tables}," == *",image_sensor,"* ) ]]; then
+            # A live update may move an LCSC number from one category to the other.
+            required=(camera image_sensor)
+          else
+            exit 0
+          fi
+          for table in "${required[@]}"; do
             if [[ ",${tables}," != *",${table},"* ]]; then
               tables="${tables},${table}"
             fi
@@ -260,7 +267,7 @@ jobs:
         run: bun scripts/refresh-ethernet-controllers.ts
 
       - name: Refresh all optical sensor types from the live JLCPCB catalog
-        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,') || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',camera_sensor,')
+        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,') || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',camera,') || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',image_sensor,')
         run: bun scripts/refresh-optical-sensors.ts
 
       - name: Refresh slide-switch stock directly from JLCPCB
@@ -401,7 +408,7 @@ jobs:
         if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
         env:
           SYNC_DERIVED_TABLES: "1"
-          DERIVED_TABLES_LIST: optical_sensor,camera_sensor
+          DERIVED_TABLES_LIST: optical_sensor,camera,image_sensor
           REBUILD_DERIVED_TABLES: "0"
           SYNC_COMPONENT_CATALOG: "0"
           SYNC_SEARCH_INDEX: "0"
@@ -527,8 +534,10 @@ jobs:
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/components/list?search=C${SMOKE_TEST_LCSC}&json=true"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",optical_sensor,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/optical_sensors/list.json?sensor_type=Optical+Motion"
-            elif [[ ",${DERIVED_TABLES_LIST}," == *",camera_sensor,"* ]]; then
-              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/camera_sensors/list.json"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",camera,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/cameras/list.json"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",image_sensor,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/image_sensors/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",stepper_motor_driver,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/stepper_motor_drivers/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",linux_capable_processor,"* ]]; then

@@ -6,7 +6,7 @@ import {
 } from "./optical-sensor"
 import type { DerivedTableSpec } from "./types"
 
-export interface CameraSensor extends BaseComponent {
+interface ImagingPart extends BaseComponent {
   package: string
   sensor_type: string | null
   array_type: string | null
@@ -17,21 +17,15 @@ export interface CameraSensor extends BaseComponent {
 // The archive files some logic ICs (e.g. 74VHC32FT) and RF front ends under
 // Image Sensors. Keep sparsely described imagers unless there is contrary evidence.
 const OTHER_COMPONENT =
-  /\b(?:logic gates?|counters?,? dividers?|signal switches|rf front end circuits|camera lens(?:es)?|camera connectors?)\b/i
+  /\b(?:logic gates?|counters?,? dividers?|signal switches|rf front end circuits|camera (?:module |board )?(?:lens(?:es)?|connectors?|cables?|adapters?|drivers?)|(?:adapter|connector|cable|driver) for (?:a )?camera)\b/i
 
 // Companion ICs listed as "Image Sensors" even in the live catalog.
 const CAMERA_COMPANION =
-  /^(?:OV00(?:491|580|680)-|OAH0428-|ADSD3500|AD9821|AP0101CS|OPT9221|STMIPID02)/i
+  /^(?:OV00(?:491|580|680)-|OVP0921-|XS5013$|TR-EVO-MINI-|OAH0428-|ADSD3500|AD9821|AP0101CS|OPT9221|STMIPID02)/i
 
-// Fill gaps only for documented models. See docs/camera-sensors.md for sources.
+// Fill gaps only for documented models. See docs/cameras-and-image-sensors.md for sources.
 const CAMERA_SPECS: Array<
-  [
-    model: RegExp,
-    type: string,
-    resolution: string,
-    shutter?: string,
-    packageName?: string,
-  ]
+  [model: RegExp, type: string, resolution: string, shutter?: string]
 > = [
   [/^S13131-1536\b/i, "CMOS", "1536x1"],
   [/^S10227-10\b/i, "CMOS", "512x1"],
@@ -50,9 +44,9 @@ const CAMERA_SPECS: Array<
   [/^IMX675-AAQR\b/i, "CMOS", "2608x1960"],
   [/^IMX678-AAQR1?\b/i, "CMOS", "3856x2176"],
   [/^MLX90640ESF-/i, "Thermal", "32x24"],
-  [/^LCKFB-GC2093-/i, "CMOS", "1920x1080", "Rolling", "Module"],
-  [/^CAM-5G0-(?:079|158)CLR\b/i, "CMOS", "644x604", "Global", "Module"],
-  [/^OV2640 Camera Board$/i, "CMOS", "1632x1220", undefined, "Module"],
+  [/^LCKFB-GC2093-/i, "CMOS", "1920x1080", "Rolling"],
+  [/^CAM-5G0-(?:079|158)CLR\b/i, "CMOS", "644x604", "Global"],
+  [/^OV2640 Camera Board$/i, "CMOS", "1632x1220"],
 ]
 
 function getArrayType(resolution: string | null, mfr: string) {
@@ -66,7 +60,7 @@ function getArrayType(resolution: string | null, mfr: string) {
 
 // Archive and live rows share the optical classifier, which already separates
 // navigation sensors from imagers. Preserve each importer's stock/price types.
-export function toCameraSensor<
+export function classifyImagingPart<
   T extends {
     mfr: string
     package: string
@@ -75,15 +69,16 @@ export function toCameraSensor<
     attributes: Record<string, string> | string
   },
 >(sensor: T) {
+  const isCamera = sensor.sensor_type === "Camera Modules"
   if (
-    !IMAGE_SENSOR_SUBCATEGORIES.includes(sensor.sensor_type) ||
+    (!isCamera && !IMAGE_SENSOR_SUBCATEGORIES.includes(sensor.sensor_type)) ||
     CAMERA_COMPANION.test(sensor.mfr) ||
     OTHER_COMPONENT.test(sensor.description)
   )
     return null
 
   const { sensor_type, ...part } = sensor
-  const [, fallbackType, fallbackResolution, fallbackShutter, fallbackPackage] =
+  const [, fallbackType, fallbackResolution, fallbackShutter] =
     CAMERA_SPECS.find(([pattern]) => pattern.test(sensor.mfr)) ?? []
   let attrs: Record<string, string> = {}
   try {
@@ -108,11 +103,13 @@ export function toCameraSensor<
     ? `${pixels[1]}x${pixels[2]}`
     : (fallbackResolution ?? null)
   const features = `${attrs.Features ?? ""} ${sensor.description}`
-  return {
+  const row = {
     ...part,
     package:
       !sensor.package || sensor.package === "-"
-        ? (fallbackPackage ?? "")
+        ? isCamera
+          ? "Module"
+          : ""
         : sensor.package,
     sensor_type: type?.[0].toUpperCase() ?? fallbackType ?? null,
     array_type: getArrayType(resolution, sensor.mfr),
@@ -123,10 +120,13 @@ export function toCameraSensor<
         ? "Rolling"
         : (fallbackShutter ?? null),
   }
+  return { table: isCamera ? "camera" : "image_sensor", row } as const
 }
 
-export const cameraSensorTableSpec: DerivedTableSpec<CameraSensor> = {
-  tableName: "camera_sensor",
+const createImagingTableSpec = (
+  tableName: "camera" | "image_sensor",
+): DerivedTableSpec<ImagingPart> => ({
+  tableName,
   extraColumns: [
     { name: "package", type: "text" },
     { name: "sensor_type", type: "text" },
@@ -137,11 +137,11 @@ export const cameraSensorTableSpec: DerivedTableSpec<CameraSensor> = {
     { name: "is_preferred", type: "boolean" },
   ],
   indexes: [
-    { name: "idx_camera_sensor_stock", columns: ["stock"] },
-    { name: "idx_camera_sensor_package_stock", columns: ["package", "stock"] },
-    { name: "idx_camera_sensor_type_stock", columns: ["sensor_type", "stock"] },
+    { name: `idx_${tableName}_stock`, columns: ["stock"] },
+    { name: `idx_${tableName}_package_stock`, columns: ["package", "stock"] },
+    { name: `idx_${tableName}_type_stock`, columns: ["sensor_type", "stock"] },
     {
-      name: "idx_camera_sensor_resolution_stock",
+      name: `idx_${tableName}_resolution_stock`,
       columns: ["resolution", "stock"],
     },
   ],
@@ -153,7 +153,11 @@ export const cameraSensorTableSpec: DerivedTableSpec<CameraSensor> = {
       .select("categories.subcategory as source_subcategory")
       .where("categories.subcategory", "in", CAMERA_CANDIDATE_SUBCATEGORIES),
   mapToTable: (components) =>
-    opticalSensorTableSpec
-      .mapToTable(components)
-      .map((sensor) => sensor && toCameraSensor(sensor)),
-}
+    opticalSensorTableSpec.mapToTable(components).map((sensor) => {
+      const match = sensor && classifyImagingPart(sensor)
+      return match?.table === tableName ? match.row : null
+    }),
+})
+
+export const cameraTableSpec = createImagingTableSpec("camera")
+export const imageSensorTableSpec = createImagingTableSpec("image_sensor")

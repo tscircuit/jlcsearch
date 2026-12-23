@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite"
 import { readFileSync } from "node:fs"
 import { createLiveStockWriter } from "./live-stock-observation"
-import { toCameraSensor } from "../lib/db/derivedtables/camera-sensor"
+import { classifyImagingPart } from "../lib/db/derivedtables/imaging"
 import {
   CAMERA_CANDIDATE_SUBCATEGORIES,
   getOpticalSensorType,
@@ -83,6 +83,7 @@ export function normalizeOpticalSensor(product: any): OpticalSensorRow | null {
   const sensorType = getOpticalSensorType({
     mfr: product.componentModelEn,
     description,
+    packageName: product.componentSpecificationEn ?? "",
     subcategory: product.componentTypeEn ?? "",
     attributes,
   })
@@ -114,10 +115,10 @@ export async function fetchOpticalSensors(
   fetcher: typeof fetch = fetch,
   sources = OPTICAL_CATALOG_SOURCES,
   logger: (message: string) => void = () => {},
-  { requireCameraSensors = false } = {},
+  { requireImageSensors = false } = {},
 ) {
   const rows = new Map<number, OpticalSensorRow>()
-  let hasCameraSensors = false
+  let hasImageSensors = false
   for (const source of sources) {
     let total: number | undefined
     const seen = new Set<string>()
@@ -173,8 +174,8 @@ export async function fetchOpticalSensors(
         const row = normalizeOpticalSensor(product)
         if (row) {
           rows.set(row.lcsc, row)
-          if (source.subcategory === "Image Sensors" && !hasCameraSensors)
-            hasCameraSensors = Boolean(toCameraSensor(row))
+          if (source.subcategory === "Image Sensors" && !hasImageSensors)
+            hasImageSensors = classifyImagingPart(row)?.table === "image_sensor"
         }
       }
       if (seen.size === total) break
@@ -187,8 +188,8 @@ export async function fetchOpticalSensors(
     logger(`Checked ${seen.size} live products in ${source.subcategory}`)
   }
   // The few cameras under Sensor Modules must not mask a failed primary import.
-  if (requireCameraSensors && !hasCameraSensors)
-    throw new Error("Refusing an empty live camera sensor snapshot")
+  if (requireImageSensors && !hasImageSensors)
+    throw new Error("Refusing an empty live image sensor snapshot")
   if (!rows.size)
     throw new Error("Refusing an empty live optical sensor snapshot")
   return [...rows.values()]
@@ -196,7 +197,7 @@ export async function fetchOpticalSensors(
 
 function createSensorUpsert(
   db: Database,
-  table: "optical_sensor" | "camera_sensor",
+  table: "optical_sensor" | "camera" | "image_sensor",
   columns: string[],
 ) {
   const insert = db.prepare(`INSERT INTO ${table} (${columns.join(",")})
@@ -206,10 +207,10 @@ function createSensorUpsert(
       .map((c) => {
         // A live stock observation can lack specs present in the archive.
         if (
-          table === "camera_sensor" &&
+          table !== "optical_sensor" &&
           ["sensor_type", "array_type", "resolution", "shutter"].includes(c)
         )
-          return `${c}=coalesce(excluded.${c}, camera_sensor.${c})`
+          return `${c}=coalesce(excluded.${c}, ${table}.${c})`
         return `${c}=excluded.${c}`
       })
       .join(",")}`)
@@ -237,7 +238,7 @@ export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
     db.exec(
       readFileSync(
         new URL(
-          "../cf-proxy/migrations/0030_camera_sensor.sql",
+          "../cf-proxy/migrations/0030_cameras_and_image_sensors.sql",
           import.meta.url,
         ),
         "utf8",
@@ -245,13 +246,12 @@ export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
     )
     const columns = Object.keys(rows[0])
     const insert = createSensorUpsert(db, "optical_sensor", columns)
-    const insertCamera = createSensorUpsert(db, "camera_sensor", [
-      ...columns,
-      "array_type",
-      "resolution",
-      "shutter",
-    ])
-    const removeCamera = db.prepare("DELETE FROM camera_sensor WHERE lcsc = ?")
+    const imagingColumns = [...columns, "array_type", "resolution", "shutter"]
+    const destinations = (["camera", "image_sensor"] as const).map((table) => ({
+      table,
+      upsert: createSensorUpsert(db, table, imagingColumns),
+      remove: db.prepare(`DELETE FROM ${table} WHERE lcsc = ?`),
+    }))
     const seen = new Set<number>()
     const writeStock = createLiveStockWriter(db)
     for (const row of rows) {
@@ -259,9 +259,12 @@ export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
         throw new Error(`Duplicate optical sensor C${row.lcsc}`)
       seen.add(row.lcsc)
       insert(row)
-      const camera = toCameraSensor(row)
-      if (camera) insertCamera(camera)
-      else removeCamera.run(row.lcsc)
+      // Live data can identify an archived sensor as a complete camera or vice versa.
+      const part = classifyImagingPart(row)
+      for (const destination of destinations) {
+        if (part?.table === destination.table) destination.upsert(part.row)
+        else destination.remove.run(row.lcsc)
+      }
       writeStock(row.lcsc, row.stock)
     }
   })()
@@ -272,25 +275,27 @@ if (import.meta.main) {
     table.trim(),
   )
   const scope = process.env.SYNC_SCOPE
-  const derivedCamera = scope === "derived" && tables?.includes("camera_sensor")
-  const cameraOnly = derivedCamera && !tables?.includes("optical_sensor")
+  const derivedImaging =
+    scope === "derived" &&
+    tables?.some((table) => table === "camera" || table === "image_sensor")
+  const imagingOnly = derivedImaging && !tables?.includes("optical_sensor")
   const rows = await fetchOpticalSensors(
     fetch,
-    cameraOnly
+    imagingOnly
       ? OPTICAL_CATALOG_SOURCES.filter((source) =>
           CAMERA_CANDIDATE_SUBCATEGORIES.includes(source.subcategory),
         )
       : OPTICAL_CATALOG_SOURCES,
     console.log,
     {
-      requireCameraSensors:
-        derivedCamera || scope === "full_catalog" || scope === "stock_only",
+      requireImageSensors:
+        derivedImaging || scope === "full_catalog" || scope === "stock_only",
     },
   )
   // A listed, zero-stock navigation sensor must survive every refresh. This
   // specifically prevents the missing-PMW3360 regression from going unnoticed.
   if (
-    !cameraOnly &&
+    !imagingOnly &&
     !rows.some((row) => row.lcsc === 20612443 && row.mfr === "PMW3360DM-T2QU")
   ) {
     throw new Error("Live optical refresh is missing PMW3360 C20612443")

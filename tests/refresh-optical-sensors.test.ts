@@ -144,7 +144,7 @@ test("refreshes stale stock while retaining other upstream types and rolls back 
   }
 })
 
-test("recognizes verified cameras in the mixed Sensor Modules catalog", () => {
+test("distinguishes cameras and sensors in the mixed Sensor Modules catalog", () => {
   const module = (lcsc: number, mfr: string) =>
     normalizeOpticalSensor(
       product(lcsc, {
@@ -154,15 +154,15 @@ test("recognizes verified cameras in the mixed Sensor Modules catalog", () => {
       }),
     )
   expect(module(359962, "OV2640 Camera Board")?.sensor_type).toBe(
-    "Image Sensors",
+    "Camera Modules",
   )
   expect(module(3294407, "IMX335LQN-C")?.sensor_type).toBe("Image Sensors")
   expect(module(123, "Environmental Sensor Board")).toBeNull()
 })
 
-test("merges live camera listings with the same stock and prices as the optical page", () => {
+test("merges live image sensor listings with the same stock and prices as the optical page", () => {
   const db = new Database(":memory:")
-  const camera = normalizeOpticalSensor(
+  const sensor = normalizeOpticalSensor(
     product(890206, {
       componentTypeEn: "Image Sensors",
       componentModelEn: "AR0144CSSC20SUKA0-CPBR",
@@ -178,13 +178,13 @@ test("merges live camera listings with the same stock and prices as the optical 
     }),
   )!
   try {
-    mergeOpticalSensors(db, [camera, normalizeOpticalSensor(product())!])
-    expect(db.query("SELECT lcsc, stock FROM camera_sensor").all()).toEqual([
+    mergeOpticalSensors(db, [sensor, normalizeOpticalSensor(product())!])
+    expect(db.query("SELECT lcsc, stock FROM image_sensor").all()).toEqual([
       { lcsc: 890206, stock: 85 },
     ])
     mergeOpticalSensors(db, [
       {
-        ...camera,
+        ...sensor,
         description: "",
         attributes: "{}",
         stock: 0,
@@ -195,7 +195,7 @@ test("merges live camera listings with the same stock and prices as the optical 
     expect(
       db
         .query(`SELECT lcsc, sensor_type, array_type, resolution, shutter,
-      stock, in_stock, price1 FROM camera_sensor`)
+      stock, in_stock, price1 FROM image_sensor`)
         .all(),
     ).toEqual([
       {
@@ -217,8 +217,42 @@ test("merges live camera listings with the same stock and prices as the optical 
         .get(),
     ).toEqual({ sensor_type: "Image Sensors", stock: 0, price1: 1.99 })
     // A positive live reclassification should supersede the archive category.
-    mergeOpticalSensors(db, [{ ...camera, sensor_type: "Optical Motion" }])
-    expect(db.query("SELECT lcsc FROM camera_sensor").all()).toEqual([])
+    mergeOpticalSensors(db, [{ ...sensor, sensor_type: "Optical Motion" }])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+test("moves a reclassified part between categories without keeping stale copies", () => {
+  const db = new Database(":memory:")
+  const imported = (model: string, pkg: string) =>
+    normalizeOpticalSensor(
+      product(123, {
+        componentTypeEn: "Image Sensors",
+        componentModelEn: model,
+        componentSpecificationEn: pkg,
+        describe: "Image Sensors ROHS",
+        stockCount: 4,
+      }),
+    )!
+  const sensor = imported("IMX335LQN-C", "BGA")
+  const board = imported("OVM6211-RADA", "BGA")
+  try {
+    mergeOpticalSensors(db, [sensor])
+    mergeOpticalSensors(db, [board])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([])
+    expect(
+      db.query("SELECT lcsc, package, stock, price1 FROM camera").all(),
+    ).toEqual([{ lcsc: 123, package: "BGA", stock: 4, price1: 2.4873 }])
+    mergeOpticalSensors(db, [sensor])
+    expect(db.query("SELECT lcsc FROM camera").all()).toEqual([])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([
+      { lcsc: 123 },
+    ])
+    mergeOpticalSensors(db, [imported("X1", "Module")])
+    expect(db.query("SELECT lcsc FROM camera").all()).toEqual([{ lcsc: 123 }])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([])
   } finally {
     db.close()
   }
@@ -248,9 +282,9 @@ test("a camera board alone cannot replace the main image sensor catalog", async 
         { category: "Sensors", subcategory: "Sensor Modules" },
       ],
       undefined,
-      { requireCameraSensors: true },
+      { requireImageSensors: true },
     ),
-  ).rejects.toThrow("empty live camera")
+  ).rejects.toThrow("empty live image sensor")
 })
 
 test("accepts optical categories with no live products when other categories are complete", async () => {

@@ -1,16 +1,19 @@
-# Camera Sensors
+# Cameras and Image Sensors
 
-Find [Camera Sensors](https://jlcsearch.tscircuit.com/camera_sensors/list)
-on the home page by typing **camera**, **CMOS sensors** or **image sensors**.
-For photos or video, start with
-[in-stock CMOS area sensors](https://jlcsearch.tscircuit.com/camera_sensors/list?sensor_type=CMOS&array_type=Area&in_stock=true).
-The [camera module shortcut](https://jlcsearch.tscircuit.com/camera_sensors/list?package=Module&in_stock=true)
-shows available parts with the `Module` package. When the supplier omits
-the package, we use this label for the documented modules below.
+| Category | What to look for | Shortcut |
+| --- | --- | --- |
+| [Cameras](https://jlcsearch.tscircuit.com/cameras/list) | Assembled camera modules and camera boards. Check the lens and host interface in the datasheet. | [In-stock cameras](https://jlcsearch.tscircuit.com/cameras/list?in_stock=true) |
+| [Image Sensors](https://jlcsearch.tscircuit.com/image_sensors/list) | CMOS, CCD and thermal arrays, including line scanners. Choose Area for photos and video. | [In-stock CMOS area sensors](https://jlcsearch.tscircuit.com/image_sensors/list?sensor_type=CMOS&array_type=Area&in_stock=true) |
 
-The JSON endpoint accepts the same filters. For example,
-`/camera_sensors/list.json?sensor_type=CMOS&array_type=Area&shutter=Global&stock_min=10`
-returns global-shutter CMOS area parts with at least ten units in stock.
+Type **camera**, **camera boards** or **camera modules** in the home page filter
+to find Cameras. Type **image sensors**, **CMOS** or **CCD** to find Image Sensors.
+Each page links to the other category.
+
+Both JSON endpoints accept the same filters as their respective pages.
+
+- `/cameras/list.json?in_stock=true` returns available modules and boards under `cameras`.
+- `/image_sensors/list.json?sensor_type=CMOS&array_type=Area&shutter=Global&stock_min=10` returns global-shutter CMOS area sensors with at least ten units in stock under `image_sensors`.
+
 An unknown stock count is excluded from both Yes and No in the In Stock filter.
 
 Resolution describes the active pixel array. Video output can use a smaller crop.
@@ -21,10 +24,27 @@ Single-line arrays and the three-row color scanners
 are marked Linear. Arrays with more than three pixels along both axes are
 marked Area. A blank specification means the value is unknown.
 
-The page shares the Optical Sensors refresh. It uses the Image Sensors
-catalog and two verified entries from Sensor Modules, the Waveshare OV2640
-Camera Board and Sony IMX335LQN-C. Missing live specifications are retained
-from the archive.
+## How the categories are separated
+
+The Optical Sensors refresh reads both Image Sensors and the mixed Sensor Modules
+catalog. A part can appear in only one of the two imaging categories. A manual
+derived sync for either `camera` or `image_sensor` refreshes both tables so a
+reclassified part moves with its latest stock and price.
+
+We identify camera assemblies by the catalog category, explicit camera board
+or module descriptions, a Module package in the image sensor catalog, or a
+documented model number. We preserve listed packages including BGA and CSP.
+A camera with no listed package is shown as Module. For example, the
+Waveshare OV2640 Camera Board goes in Cameras and the Sony IMX335LQN-C
+goes in Image Sensors even though both appear under Sensor Modules.
+Sensor evaluation headboards such as the [onsemi MT9M021](https://www.onsemi.com/download/eval-board-manual/pdf/evbum2426-d.pdf#page=1)
+remain with the sensors unless the catalog identifies a camera assembly.
+
+In addition to the modules in the table below, these models are cameras.
+
+- OmniVision [OVM6211](https://www.ovt.com/products/ovm6211/), [OVM7251](https://www.ovt.com/products/ovm7251/), [OVM7690](https://www.ovt.com/press-releases/omnivision-simplifies-mobile-phone-design-with-new-cameracube-technology/), [OVM7692](https://www.ovt.com/products/ovm7692/) and [OVM7695](https://www.ovt.com/products/ovm7695/)
+- ST [VS6524Q06J](https://atta.szlcsc.com/upload/public/pdf/source/20231227/0297AF9C9A3FA09B013E060D868C4FA6.pdf#page=63)
+- Seeed [101990640](https://www.seeedstudio.com/MU-VISION-SENSOR-3-AI-Robot-Vision-Camera-Supported-by-Arduino-Micro-Bit-p-4449.html), SparkFun [DEV-16260](https://www.sparkfun.com/leopard-imaging-camera-136-degree-fov.html) and [SEN-12804](https://www.skpang.co.uk/products/linksprite-jpeg-color-camera-ttl-interface-2mp)
 
 ## Sources for missing specifications
 
@@ -56,7 +76,7 @@ references supply missing values for specific models.
 
 ## Catalog exclusions
 
-JLCPCB also files companion chips under Image Sensors. The camera page excludes
+JLCPCB also files companion chips under Image Sensors. Both categories exclude
 image processors and bridges from OmniVision
 ([OV491](https://www.ovt.com/products/ov491/), [OV580](https://www.ovt.com/products/ov580/),
 [OV680](https://www.ovt.com/products/ov680/), [OAH0428](https://www.ovt.com/products/oah0428/)),
@@ -65,4 +85,7 @@ Analog Devices ([ADSD3500](https://www.analog.com/en/products/ADSD3500.html),
 [onsemi AP0101CS](https://www.onsemi.com/download/data-sheet/pdf/ap0101cs-d.pdf).
 The [TI OPT9221 controller](https://www.ti.com/lit/ds/symlink/opt9221.pdf) and
 [ST STMIPID02 deserializer](https://www.st.com/resource/en/application_note/an5470-stm32mp1-series-interfacing-with-a-mipi-csi2-camera-stmicroelectronics.pdf#page=4)
-are excluded for the same reason.
+are excluded for the same reason. We also exclude the
+[OVP0921 driver](https://www.ovt.com/wp-content/uploads/2024/09/OVP2200-OVP921-PB-v1.6-WEB.pdf#page=2),
+[XS5013 image processor](https://www.chipup.com/product_xq/content/10064.html) and
+[TeraRanger Evo Mini distance sensors](https://www.mouser.com/pdfDocs/TeraRanger-Evo-Mini-User-Manual-2.pdf#page=29).
