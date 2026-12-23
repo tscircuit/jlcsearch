@@ -318,6 +318,9 @@ describe("buildDerivedSyncDatabase", () => {
       INSERT INTO jlc_components VALUES (2, unixepoch(), 1, 1, 'Sensors',
         'Ambient Light Sensors', 'BH1750FVI', 'SMD', 6, '', 'expand', 0,
         unixepoch(), 'Ambient light sensor for cameras', '', 1200, '1-:0.5', '{}');
+      INSERT INTO jlc_components VALUES (359962, unixepoch(), 1, 1, 'Sensors',
+        'Sensor Modules', 'OV2640 Camera Board', '-', 0, '', 'expand', 0,
+        unixepoch(), 'Sensor Modules ROHS', '', 0, '', '{}');
     `)
     source.close()
     await buildDerivedSyncDatabase({
@@ -331,19 +334,31 @@ describe("buildDerivedSyncDatabase", () => {
     try {
       expect(
         output
-          .query(`SELECT mfr, package, sensor_type, resolution, shutter,
-        stock, price1, is_preferred FROM camera_sensor`)
+          .query(`SELECT mfr, package, sensor_type, array_type, resolution, shutter,
+        stock, price1, is_preferred FROM camera_sensor ORDER BY lcsc`)
           .all(),
       ).toEqual([
         {
           mfr: "AR0144CSSC20SUKA0-CPBR",
           package: "ODCSP-69",
           sensor_type: "CMOS",
+          array_type: "Area",
           resolution: "1280x800",
           shutter: "Global",
           stock: 250,
           price1: 1.25,
           is_preferred: 1,
+        },
+        {
+          mfr: "OV2640 Camera Board",
+          package: "Module",
+          sensor_type: "CMOS",
+          array_type: "Area",
+          resolution: "1632x1220",
+          shutter: null,
+          stock: 0,
+          price1: null,
+          is_preferred: 0,
         },
       ])
       migrated.exec(

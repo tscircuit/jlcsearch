@@ -144,7 +144,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       SYNC_SCOPE: ${{ github.event_name == 'schedule' && 'stock_and_price' || inputs.sync_scope || 'derived' }}
       RECOVER_MISSING_PARTS: ${{ github.event_name != 'workflow_dispatch' || inputs.recover_missing_parts }}
-      DERIVED_TABLES_LIST: ${{ inputs.derived_tables || 'microcontroller,optical_sensor,camera_sensor,photo_diode,micro_usb_connector,barrel_jack,dram,ethernet_controller,psram,npu_chip,linux_capable_processor,stepper_motor_driver,buzzer' }}
+      DERIVED_TABLES_LIST: ${{ inputs.derived_tables || 'microcontroller,optical_sensor,photo_diode,micro_usb_connector,barrel_jack,dram,ethernet_controller,psram,npu_chip,linux_capable_processor,stepper_motor_driver,buzzer' }}
       SMOKE_TEST_LCSC: ${{ inputs.smoke_test_lcsc || '7512' }}
 
     steps:
@@ -182,14 +182,17 @@ jobs:
             exit 1
           fi
 
-      - name: Include pressure sensors in automatic builds and catalog or stock replacements
+      - name: Include sensor archives in automatic builds and catalog or stock replacements
         if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
         run: |
           # Keep archive-only parts when the live refresh replaces the D1 table.
           tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
-          if [[ ",${tables}," != *",pressure_sensor,"* ]]; then
-            echo "DERIVED_TABLES_LIST=${tables},pressure_sensor" >> "$GITHUB_ENV"
-          fi
+          for table in pressure_sensor humidity_sensor camera_sensor; do
+            if [[ ",${tables}," != *",${table},"* ]]; then
+              tables="${tables},${table}"
+            fi
+          done
+          echo "DERIVED_TABLES_LIST=${tables}" >> "$GITHUB_ENV"
 
       - name: Install database pipeline dependencies
         run: bun install
@@ -197,15 +200,6 @@ jobs:
       - name: Install Cloudflare worker dependencies
         working-directory: cf-proxy
         run: bun install --frozen-lockfile
-
-      - name: Include humidity sensors in automatic builds and catalog or stock replacements
-        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
-        run: |
-          # Keep archive-only parts when the live refresh replaces the D1 table.
-          tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
-          if [[ ",${tables}," != *",humidity_sensor,"* ]]; then
-            echo "DERIVED_TABLES_LIST=${tables},humidity_sensor" >> "$GITHUB_ENV"
-          fi
 
       - name: Generate daily database cache key
         id: cache-date

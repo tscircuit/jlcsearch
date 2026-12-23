@@ -158,6 +158,7 @@ const routeCases: RouteCase[] = [
       "mfr",
       "package",
       "sensor_type",
+      "array_type",
       "resolution",
       "shutter",
       "stock",
@@ -166,7 +167,9 @@ const routeCases: RouteCase[] = [
     booleanFields: ["in_stock", "is_basic", "is_preferred"],
     filters: [
       stringEquals("sensor_type"),
+      stringEquals("array_type"),
       stringEquals("resolution"),
+      stringEquals("shutter"),
       stringEquals("package"),
     ],
   },

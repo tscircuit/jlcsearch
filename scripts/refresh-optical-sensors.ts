@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { createLiveStockWriter } from "./live-stock-observation"
 import { toCameraSensor } from "../lib/db/derivedtables/camera-sensor"
 import {
+  CAMERA_CANDIDATE_SUBCATEGORIES,
   getOpticalSensorType,
   opticalSensorTableSpec,
 } from "../lib/db/derivedtables/optical-sensor"
@@ -113,8 +114,10 @@ export async function fetchOpticalSensors(
   fetcher: typeof fetch = fetch,
   sources = OPTICAL_CATALOG_SOURCES,
   logger: (message: string) => void = () => {},
+  { requireCameraSensors = false } = {},
 ) {
   const rows = new Map<number, OpticalSensorRow>()
+  let hasCameraSensors = false
   for (const source of sources) {
     let total: number | undefined
     const seen = new Set<string>()
@@ -168,7 +171,11 @@ export async function fetchOpticalSensors(
           throw new Error(`Duplicate optical product ${product.componentCode}`)
         seen.add(product.componentCode)
         const row = normalizeOpticalSensor(product)
-        if (row) rows.set(row.lcsc, row)
+        if (row) {
+          rows.set(row.lcsc, row)
+          if (source.subcategory === "Image Sensors" && !hasCameraSensors)
+            hasCameraSensors = Boolean(toCameraSensor(row))
+        }
       }
       if (seen.size === total) break
       if (seen.size > total)
@@ -179,6 +186,9 @@ export async function fetchOpticalSensors(
     }
     logger(`Checked ${seen.size} live products in ${source.subcategory}`)
   }
+  // The few cameras under Sensor Modules must not mask a failed primary import.
+  if (requireCameraSensors && !hasCameraSensors)
+    throw new Error("Refusing an empty live camera sensor snapshot")
   if (!rows.size)
     throw new Error("Refusing an empty live optical sensor snapshot")
   return [...rows.values()]
@@ -193,7 +203,15 @@ function createSensorUpsert(
     VALUES (${columns.map(() => "?").join(",")})
     ON CONFLICT(lcsc) DO UPDATE SET ${columns
       .filter((c) => c !== "lcsc")
-      .map((c) => `${c}=excluded.${c}`)
+      .map((c) => {
+        // A live stock observation can lack specs present in the archive.
+        if (
+          table === "camera_sensor" &&
+          ["sensor_type", "array_type", "resolution", "shutter"].includes(c)
+        )
+          return `${c}=coalesce(excluded.${c}, camera_sensor.${c})`
+        return `${c}=excluded.${c}`
+      })
       .join(",")}`)
   return (row: Record<string, string | number | null>) =>
     insert.run(...columns.map((column) => row[column]))
@@ -229,6 +247,7 @@ export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
     const insert = createSensorUpsert(db, "optical_sensor", columns)
     const insertCamera = createSensorUpsert(db, "camera_sensor", [
       ...columns,
+      "array_type",
       "resolution",
       "shutter",
     ])
@@ -258,17 +277,16 @@ if (import.meta.main) {
   const rows = await fetchOpticalSensors(
     fetch,
     cameraOnly
-      ? OPTICAL_CATALOG_SOURCES.filter(
-          (source) => source.subcategory === "Image Sensors",
+      ? OPTICAL_CATALOG_SOURCES.filter((source) =>
+          CAMERA_CANDIDATE_SUBCATEGORIES.includes(source.subcategory),
         )
       : OPTICAL_CATALOG_SOURCES,
     console.log,
+    {
+      requireCameraSensors:
+        derivedCamera || scope === "full_catalog" || scope === "stock_only",
+    },
   )
-  if (
-    (derivedCamera || scope === "full_catalog" || scope === "stock_only") &&
-    !rows.some(toCameraSensor)
-  )
-    throw new Error("Refusing an empty live camera sensor snapshot")
   // A listed, zero-stock navigation sensor must survive every refresh. This
   // specifically prevents the missing-PMW3360 regression from going unnoticed.
   if (

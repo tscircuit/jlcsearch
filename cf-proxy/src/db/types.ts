@@ -1209,6 +1209,7 @@ export interface OpticalSensor {
 }
 
 export interface CameraSensor extends OpticalSensor {
+  array_type: string | null
   resolution: string | null
   shutter: string | null
 }

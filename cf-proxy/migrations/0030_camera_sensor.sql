@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS camera_sensor (
   in_stock BOOLEAN,
   package TEXT,
   sensor_type TEXT,
+  array_type TEXT,
   resolution TEXT,
   shutter TEXT,
   is_basic BOOLEAN,

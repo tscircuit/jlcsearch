@@ -22,6 +22,8 @@ interface FilterConfig {
 }
 
 interface TableConfig {
+  categoryAliases?: string[]
+  shortcuts?: Record<string, QueryParams>
   preserveUnknownStock?: boolean
   emptyMessage?: string
   filters: Record<string, FilterConfig>
@@ -347,14 +349,32 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
     },
   },
   camera_sensor: {
+    categoryAliases: [
+      "CMOS Sensors",
+      "CMOS Image Sensors",
+      "CCD Sensors",
+      "CCD Image Sensors",
+      "Camera Modules",
+    ],
+    shortcuts: {
+      "In-stock CMOS area sensors": {
+        sensor_type: "CMOS",
+        array_type: "Area",
+        in_stock: "true",
+      },
+      "In-stock camera modules": { package: "Module", in_stock: "true" },
+    },
+    preserveUnknownStock: true,
+    emptyMessage: "No camera sensors match these filters.",
     helpText:
-      "Resolution is the active pixel array. Blank specifications are unknown. Set In Stock to Yes to show available parts only.",
+      "Choose Area for photos and video or Linear for line scanning. Resolution is the active pixel array. Blank specifications are unknown.",
     filters: {
       sensor_type: {
         field: "sensor_type",
         type: "string",
         placeholder: "CMOS",
       },
+      array_type: { field: "array_type", type: "string", placeholder: "Area" },
       resolution: {
         field: "resolution",
         type: "string",
@@ -362,6 +382,7 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
       },
       shutter: { field: "shutter", type: "string", placeholder: "Global" },
       package: { field: "package", type: "string" },
+      stock_min: { field: "stock", type: "number", operator: ">=" },
       in_stock: { field: "in_stock", type: "boolean" },
       is_basic: { field: "is_basic", type: "boolean" },
       is_preferred: { field: "is_preferred", type: "boolean" },

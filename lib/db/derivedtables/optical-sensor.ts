@@ -14,6 +14,10 @@ const MOTION_SUBCATEGORIES = [
   "Mouse Sensors",
 ]
 export const IMAGE_SENSOR_SUBCATEGORIES = ["Image Sensors", "Camera Sensors"]
+export const CAMERA_CANDIDATE_SUBCATEGORIES = [
+  ...IMAGE_SENSOR_SUBCATEGORIES,
+  "Sensor Modules",
+]
 export const OPTICAL_SUBCATEGORIES = [
   ...MOTION_SUBCATEGORIES,
   "Optical Sensors",
@@ -121,6 +125,12 @@ export function getOpticalSensorType({
     MOTION_SUBCATEGORIES.includes(subcategory)
   )
     return "Optical Motion"
+  // JLCPCB files these imagers alongside unrelated sensor boards.
+  if (
+    subcategory === "Sensor Modules" &&
+    /^(?:OV2640 Camera Board|IMX335LQN-C)$/i.test(mfr)
+  )
+    return "Image Sensors"
   if (OPTICAL_SUBCATEGORIES.includes(subcategory)) return subcategory
   if (
     category === "Optical Sensors" ||
