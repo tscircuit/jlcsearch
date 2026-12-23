@@ -848,6 +848,17 @@ posthog.init('phc_htd8AQjSfVEsFCLQMAiUooG4Q0DKBCjqYuQglc9V3Wo', { api_host:'http
   </body>
 </html>`
 
+const renderCategoryFilter = (selector: string) => `
+  <input type="search" aria-label="Filter categories" placeholder="Filter categories" class="my-2 w-64 max-w-full text-sm"
+    oninput="const query = this.value.trim().toLowerCase()
+      let matches = 0
+      for (const item of document.querySelectorAll('${selector}')) {
+        item.hidden = !item.textContent.toLowerCase().includes(query)
+        if (!item.hidden) matches++
+      }
+      this.nextElementSibling.hidden = matches > 0" />
+  <p role="status" hidden>No matching categories</p>`
+
 export const renderHomePage = (): string => {
   const links = Object.entries(routeLabels)
     .map(
@@ -858,7 +869,8 @@ export const renderHomePage = (): string => {
 
   return renderShell(
     "/",
-    `<div><div class="flex flex-wrap gap-4 *:text-lg *:border *:rounded *:p-2 *:border-gray-300 *:w-32 *:text-sm *:text-center">${links}</div></div>`,
+    `<div>${renderCategoryFilter("#categories a")}
+      <div id="categories" class="flex flex-wrap gap-4 *:text-lg *:border *:rounded *:p-2 *:border-gray-300 *:w-32 *:text-sm *:text-center">${links}</div></div>`,
   )
 }
 
@@ -883,6 +895,7 @@ export const renderD1TablePage = (
       pageBody += `<div>Filtering by subcategory: ${escapeHtml(params.subcategory_name)}</div>`
     }
   } else if (pathname === "/categories/list") {
+    if (rows.length) pageBody += renderCategoryFilter("tbody tr")
     pageBody += "<div>Click for subcategories</div>"
   } else {
     pageBody +=
