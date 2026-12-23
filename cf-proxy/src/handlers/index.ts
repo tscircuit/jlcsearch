@@ -22,6 +22,9 @@ interface FilterConfig {
 }
 
 interface TableConfig {
+  categoryAliases?: string[]
+  shortcuts?: Record<string, QueryParams>
+  relatedPath?: string
   preserveUnknownStock?: boolean
   emptyMessage?: string
   filters: Record<string, FilterConfig>
@@ -265,6 +268,26 @@ export async function queryFilterOptions(
   return options
 }
 
+const imagingFilters: TableConfig["filters"] = {
+  sensor_type: {
+    field: "sensor_type",
+    type: "string",
+    placeholder: "CMOS",
+  },
+  array_type: { field: "array_type", type: "string", placeholder: "Area" },
+  resolution: {
+    field: "resolution",
+    type: "string",
+    placeholder: "1920x1080",
+  },
+  shutter: { field: "shutter", type: "string", placeholder: "Global" },
+  package: { field: "package", type: "string" },
+  stock_min: { field: "stock", type: "number", operator: ">=" },
+  in_stock: { field: "in_stock", type: "boolean" },
+  is_basic: { field: "is_basic", type: "boolean" },
+  is_preferred: { field: "is_preferred", type: "boolean" },
+}
+
 // Configuration for all derived tables
 export const TABLE_CONFIGS: Record<string, TableConfig> = {
   resistor: {
@@ -345,6 +368,37 @@ export const TABLE_CONFIGS: Record<string, TableConfig> = {
       is_basic: { field: "is_basic", type: "boolean" },
       is_preferred: { field: "is_preferred", type: "boolean" },
     },
+  },
+  camera: {
+    categoryAliases: ["Camera Modules", "Camera Boards"],
+    relatedPath: "/image_sensors/list",
+    shortcuts: { "In-stock cameras": { in_stock: "true" } },
+    preserveUnknownStock: true,
+    emptyMessage: "No cameras match these filters.",
+    helpText:
+      "Assembled camera modules and boards. Check the part datasheet for the lens and host interface. Blank specifications are unknown.",
+    filters: imagingFilters,
+  },
+  image_sensor: {
+    categoryAliases: [
+      "CMOS Sensors",
+      "CMOS Image Sensors",
+      "CCD Sensors",
+      "CCD Image Sensors",
+    ],
+    relatedPath: "/cameras/list",
+    shortcuts: {
+      "In-stock CMOS area sensors": {
+        sensor_type: "CMOS",
+        array_type: "Area",
+        in_stock: "true",
+      },
+    },
+    preserveUnknownStock: true,
+    emptyMessage: "No image sensors match these filters.",
+    helpText:
+      "Choose Area for photos and video or Linear for line scanning. Resolution is the active pixel array. Blank specifications are unknown.",
+    filters: imagingFilters,
   },
   photo_diode: {
     paramAliases: { wavelength_min: "wavelength" },
@@ -887,6 +941,8 @@ export const ROUTE_TO_TABLE: Record<string, string> = {
   "/diodes/list": "diode",
   "/photo_diodes/list": "photo_diode",
   "/optical_sensors/list": "optical_sensor",
+  "/cameras/list": "camera",
+  "/image_sensors/list": "image_sensor",
   "/mosfets/list": "mosfet",
   "/switches/list": "switch",
   "/headers/list": "header",
@@ -949,6 +1005,8 @@ export const TABLE_RESPONSE_KEY: Record<string, string> = {
   diode: "diodes",
   photo_diode: "photo_diodes",
   optical_sensor: "optical_sensors",
+  camera: "cameras",
+  image_sensor: "image_sensors",
   mosfet: "mosfets",
   switch: "switches",
   header: "headers",

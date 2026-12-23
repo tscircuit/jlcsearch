@@ -1,6 +1,9 @@
 import { Database } from "bun:sqlite"
+import { readFileSync } from "node:fs"
 import { createLiveStockWriter } from "./live-stock-observation"
+import { classifyImagingPart } from "../lib/db/derivedtables/imaging"
 import {
+  CAMERA_CANDIDATE_SUBCATEGORIES,
   getOpticalSensorType,
   opticalSensorTableSpec,
 } from "../lib/db/derivedtables/optical-sensor"
@@ -80,6 +83,7 @@ export function normalizeOpticalSensor(product: any): OpticalSensorRow | null {
   const sensorType = getOpticalSensorType({
     mfr: product.componentModelEn,
     description,
+    packageName: product.componentSpecificationEn ?? "",
     subcategory: product.componentTypeEn ?? "",
     attributes,
   })
@@ -111,8 +115,10 @@ export async function fetchOpticalSensors(
   fetcher: typeof fetch = fetch,
   sources = OPTICAL_CATALOG_SOURCES,
   logger: (message: string) => void = () => {},
+  { requireImageSensors = false } = {},
 ) {
   const rows = new Map<number, OpticalSensorRow>()
+  let hasImageSensors = false
   for (const source of sources) {
     let total: number | undefined
     const seen = new Set<string>()
@@ -166,7 +172,11 @@ export async function fetchOpticalSensors(
           throw new Error(`Duplicate optical product ${product.componentCode}`)
         seen.add(product.componentCode)
         const row = normalizeOpticalSensor(product)
-        if (row) rows.set(row.lcsc, row)
+        if (row) {
+          rows.set(row.lcsc, row)
+          if (source.subcategory === "Image Sensors" && !hasImageSensors)
+            hasImageSensors = classifyImagingPart(row)?.table === "image_sensor"
+        }
       }
       if (seen.size === total) break
       if (seen.size > total)
@@ -177,9 +187,35 @@ export async function fetchOpticalSensors(
     }
     logger(`Checked ${seen.size} live products in ${source.subcategory}`)
   }
+  // The few cameras under Sensor Modules must not mask a failed primary import.
+  if (requireImageSensors && !hasImageSensors)
+    throw new Error("Refusing an empty live image sensor snapshot")
   if (!rows.size)
     throw new Error("Refusing an empty live optical sensor snapshot")
   return [...rows.values()]
+}
+
+function createSensorUpsert(
+  db: Database,
+  table: "optical_sensor" | "camera" | "image_sensor",
+  columns: string[],
+) {
+  const insert = db.prepare(`INSERT INTO ${table} (${columns.join(",")})
+    VALUES (${columns.map(() => "?").join(",")})
+    ON CONFLICT(lcsc) DO UPDATE SET ${columns
+      .filter((c) => c !== "lcsc")
+      .map((c) => {
+        // A live stock observation can lack specs present in the archive.
+        if (
+          table !== "optical_sensor" &&
+          ["sensor_type", "array_type", "resolution", "shutter"].includes(c)
+        )
+          return `${c}=coalesce(excluded.${c}, ${table}.${c})`
+        return `${c}=excluded.${c}`
+      })
+      .join(",")}`)
+  return (row: Record<string, string | number | null>) =>
+    insert.run(...columns.map((column) => row[column]))
 }
 
 export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
@@ -197,34 +233,69 @@ export function mergeOpticalSensors(db: Database, rows: OpticalSensorRow[]) {
         `CREATE INDEX IF NOT EXISTS ${index.name} ON optical_sensor (${index.columns.join(",")})`,
       )
     }
+    // The live Image Sensors catalog includes parts missing from the archive.
+    // Reuse the same observations, including when starting with a stock-only DB.
+    db.exec(
+      readFileSync(
+        new URL(
+          "../cf-proxy/migrations/0030_cameras_and_image_sensors.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    )
     const columns = Object.keys(rows[0])
-    const insert = db.prepare(`INSERT INTO optical_sensor (${columns.join(",")})
-      VALUES (${columns.map(() => "?").join(",")})
-      ON CONFLICT(lcsc) DO UPDATE SET ${columns
-        .filter((c) => c !== "lcsc")
-        .map((c) => `${c}=excluded.${c}`)
-        .join(",")}`)
+    const insert = createSensorUpsert(db, "optical_sensor", columns)
+    const imagingColumns = [...columns, "array_type", "resolution", "shutter"]
+    const destinations = (["camera", "image_sensor"] as const).map((table) => ({
+      table,
+      upsert: createSensorUpsert(db, table, imagingColumns),
+      remove: db.prepare(`DELETE FROM ${table} WHERE lcsc = ?`),
+    }))
     const seen = new Set<number>()
     const writeStock = createLiveStockWriter(db)
     for (const row of rows) {
       if (seen.has(row.lcsc))
         throw new Error(`Duplicate optical sensor C${row.lcsc}`)
       seen.add(row.lcsc)
-      insert.run(...columns.map((c) => row[c as keyof OpticalSensorRow]))
+      insert(row)
+      // Live data can identify an archived sensor as a complete camera or vice versa.
+      const part = classifyImagingPart(row)
+      for (const destination of destinations) {
+        if (part?.table === destination.table) destination.upsert(part.row)
+        else destination.remove.run(row.lcsc)
+      }
       writeStock(row.lcsc, row.stock)
     }
   })()
 }
 
 if (import.meta.main) {
+  const tables = process.env.DERIVED_TABLES_LIST?.split(",").map((table) =>
+    table.trim(),
+  )
+  const scope = process.env.SYNC_SCOPE
+  const derivedImaging =
+    scope === "derived" &&
+    tables?.some((table) => table === "camera" || table === "image_sensor")
+  const imagingOnly = derivedImaging && !tables?.includes("optical_sensor")
   const rows = await fetchOpticalSensors(
     fetch,
-    OPTICAL_CATALOG_SOURCES,
+    imagingOnly
+      ? OPTICAL_CATALOG_SOURCES.filter((source) =>
+          CAMERA_CANDIDATE_SUBCATEGORIES.includes(source.subcategory),
+        )
+      : OPTICAL_CATALOG_SOURCES,
     console.log,
+    {
+      requireImageSensors:
+        derivedImaging || scope === "full_catalog" || scope === "stock_only",
+    },
   )
   // A listed, zero-stock navigation sensor must survive every refresh. This
   // specifically prevents the missing-PMW3360 regression from going unnoticed.
   if (
+    !imagingOnly &&
     !rows.some((row) => row.lcsc === 20612443 && row.mfr === "PMW3360DM-T2QU")
   ) {
     throw new Error("Live optical refresh is missing PMW3360 C20612443")

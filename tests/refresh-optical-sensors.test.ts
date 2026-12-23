@@ -144,6 +144,149 @@ test("refreshes stale stock while retaining other upstream types and rolls back 
   }
 })
 
+test("distinguishes cameras and sensors in the mixed Sensor Modules catalog", () => {
+  const module = (lcsc: number, mfr: string) =>
+    normalizeOpticalSensor(
+      product(lcsc, {
+        componentTypeEn: "Sensor Modules",
+        componentModelEn: mfr,
+        describe: "Sensor Modules ROHS",
+      }),
+    )
+  expect(module(359962, "OV2640 Camera Board")?.sensor_type).toBe(
+    "Camera Modules",
+  )
+  expect(module(3294407, "IMX335LQN-C")?.sensor_type).toBe("Image Sensors")
+  expect(module(123, "Environmental Sensor Board")).toBeNull()
+})
+
+test("merges live image sensor listings with the same stock and prices as the optical page", () => {
+  const db = new Database(":memory:")
+  const sensor = normalizeOpticalSensor(
+    product(890206, {
+      componentTypeEn: "Image Sensors",
+      componentModelEn: "AR0144CSSC20SUKA0-CPBR",
+      componentSpecificationEn: "ODCSP-69",
+      describe: "1280Hx800V CMOS Image Sensor",
+      attributes: [
+        {
+          attribute_name_en: "Features",
+          attribute_value_name: "Global shutter",
+        },
+      ],
+      stockCount: 85,
+    }),
+  )!
+  try {
+    mergeOpticalSensors(db, [sensor, normalizeOpticalSensor(product())!])
+    expect(db.query("SELECT lcsc, stock FROM image_sensor").all()).toEqual([
+      { lcsc: 890206, stock: 85 },
+    ])
+    mergeOpticalSensors(db, [
+      {
+        ...sensor,
+        description: "",
+        attributes: "{}",
+        stock: 0,
+        in_stock: 0,
+        price1: 1.99,
+      },
+    ])
+    expect(
+      db
+        .query(`SELECT lcsc, sensor_type, array_type, resolution, shutter,
+      stock, in_stock, price1 FROM image_sensor`)
+        .all(),
+    ).toEqual([
+      {
+        lcsc: 890206,
+        sensor_type: "CMOS",
+        array_type: "Area",
+        resolution: "1280x800",
+        shutter: "Global",
+        stock: 0,
+        in_stock: 0,
+        price1: 1.99,
+      },
+    ])
+    expect(
+      db
+        .query(
+          "SELECT sensor_type, stock, price1 FROM optical_sensor WHERE lcsc=890206",
+        )
+        .get(),
+    ).toEqual({ sensor_type: "Image Sensors", stock: 0, price1: 1.99 })
+    // A positive live reclassification should supersede the archive category.
+    mergeOpticalSensors(db, [{ ...sensor, sensor_type: "Optical Motion" }])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+test("moves a reclassified part between categories without keeping stale copies", () => {
+  const db = new Database(":memory:")
+  const imported = (model: string, pkg: string) =>
+    normalizeOpticalSensor(
+      product(123, {
+        componentTypeEn: "Image Sensors",
+        componentModelEn: model,
+        componentSpecificationEn: pkg,
+        describe: "Image Sensors ROHS",
+        stockCount: 4,
+      }),
+    )!
+  const sensor = imported("IMX335LQN-C", "BGA")
+  const board = imported("OVM6211-RADA", "BGA")
+  try {
+    mergeOpticalSensors(db, [sensor])
+    mergeOpticalSensors(db, [board])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([])
+    expect(
+      db.query("SELECT lcsc, package, stock, price1 FROM camera").all(),
+    ).toEqual([{ lcsc: 123, package: "BGA", stock: 4, price1: 2.4873 }])
+    mergeOpticalSensors(db, [sensor])
+    expect(db.query("SELECT lcsc FROM camera").all()).toEqual([])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([
+      { lcsc: 123 },
+    ])
+    mergeOpticalSensors(db, [imported("X1", "Module")])
+    expect(db.query("SELECT lcsc FROM camera").all()).toEqual([{ lcsc: 123 }])
+    expect(db.query("SELECT lcsc FROM image_sensor").all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+test("a camera board alone cannot replace the main image sensor catalog", async () => {
+  const fetcher = (async (_url: any, init: any) => {
+    const list =
+      JSON.parse(init.body).secondSortName === "Image Sensors"
+        ? []
+        : [
+            product(359962, {
+              componentTypeEn: "Sensor Modules",
+              componentModelEn: "OV2640 Camera Board",
+            }),
+          ]
+    return Response.json({
+      code: 200,
+      data: { componentPageInfo: { total: list.length, list } },
+    })
+  }) as typeof fetch
+  await expect(
+    fetchOpticalSensors(
+      fetcher,
+      [
+        { category: "Sensors", subcategory: "Image Sensors" },
+        { category: "Sensors", subcategory: "Sensor Modules" },
+      ],
+      undefined,
+      { requireImageSensors: true },
+    ),
+  ).rejects.toThrow("empty live image sensor")
+})
+
 test("accepts optical categories with no live products when other categories are complete", async () => {
   let calls = 0
   const fetcher = (async (_url: any, init: any) => {

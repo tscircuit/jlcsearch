@@ -57,6 +57,8 @@ const routeLabels: Record<string, string> = {
   "/photo_diodes/list": "Photo Diodes",
   "/pressure_sensors/list": "Pressure Sensors",
   "/optical_sensors/list": "Optical Sensors",
+  "/cameras/list": "Cameras",
+  "/image_sensors/list": "Image Sensors",
   "/dacs/list": "DACs",
   "/wifi_modules/list": "WiFi Modules",
   "/microcontrollers/list": "Microcontrollers",
@@ -751,7 +753,16 @@ const renderGenericFilters = (
   const helpText = config.helpText
     ? `<p class="mt-2 text-sm text-gray-600">${escapeHtml(config.helpText)}</p>`
     : ""
-  return `<form method="GET" class="flex flex-row flex-wrap gap-4">${inputs}<button type="submit">Filter</button></form>${helpText}`
+  const shortcuts = Object.entries(config.shortcuts ?? {})
+    .map(([label, filters]) => {
+      const href = `${pathname}?${new URLSearchParams(filters)}`
+      return `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`
+    })
+    .join(" ")
+  const related = config.relatedPath
+    ? ` · <a href="${escapeHtml(config.relatedPath)}">Browse ${escapeHtml(routeLabels[config.relatedPath])}</a>`
+    : ""
+  return `<form method="GET" class="flex flex-row flex-wrap gap-4">${inputs}<button type="submit">Filter</button></form>${helpText}${shortcuts}${related}`
 }
 
 const renderComponentsFilters = (
@@ -853,7 +864,7 @@ const renderCategoryFilter = (selector: string) => `
     oninput="const query = this.value.trim().toLowerCase()
       let matches = 0
       for (const item of document.querySelectorAll('${selector}')) {
-        item.hidden = !item.textContent.toLowerCase().includes(query)
+        item.hidden = !item.textContent.toLowerCase().includes(query) && !item.title.toLowerCase().includes(query)
         if (!item.hidden) matches++
       }
       this.nextElementSibling.hidden = matches > 0" />
@@ -861,10 +872,11 @@ const renderCategoryFilter = (selector: string) => `
 
 export const renderHomePage = (): string => {
   const links = Object.entries(routeLabels)
-    .map(
-      ([href, label]) =>
-        `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`,
-    )
+    .map(([href, label]) => {
+      const aliases = TABLE_CONFIGS[ROUTE_TO_TABLE[href]]?.categoryAliases
+      const title = aliases ? ` title="${escapeHtml(aliases.join(", "))}"` : ""
+      return `<a${title} href="${escapeHtml(href)}">${escapeHtml(label)}</a>`
+    })
     .join("")
 
   return renderShell(

@@ -13,13 +13,27 @@ const MOTION_SUBCATEGORIES = [
   "Optical Mouse Sensors",
   "Mouse Sensors",
 ]
+export const IMAGE_SENSOR_SUBCATEGORIES = ["Image Sensors", "Camera Sensors"]
+const CAMERA_SUBCATEGORIES = ["Camera Modules", "Camera Boards", "Cameras"]
+export const CAMERA_CANDIDATE_SUBCATEGORIES = [
+  ...IMAGE_SENSOR_SUBCATEGORIES,
+  ...CAMERA_SUBCATEGORIES,
+  "Sensor Modules",
+]
+
+// Some complete camera modules use chip packages or have no package listed.
+// See docs/cameras-and-image-sensors.md for the model references.
+const CAMERA_MODELS =
+  /^(?:LCKFB-GC2093-|CAM-5G0-(?:079|158)CLR\b|OVM(?:6211|7251|769[025])\b|VS6524Q06J$|101990640$|DEV-16260$|SEN-12804$)/i
+const CAMERA_ASSEMBLY = /\bcamera (?:module|board)s?\b/i
 export const OPTICAL_SUBCATEGORIES = [
   ...MOTION_SUBCATEGORIES,
   "Optical Sensors",
   "Photodiodes",
   "Phototransistors",
   "Photoresistors",
-  "Image Sensors",
+  ...IMAGE_SENSOR_SUBCATEGORIES,
+  ...CAMERA_SUBCATEGORIES,
   "Fiber Optic/Laser Sensors",
   "Fiber Optic / Laser Sensors",
   "Photoelectric sensor",
@@ -89,12 +103,14 @@ const OTHER_OPTICAL_PART =
 export function getOpticalSensorType({
   mfr,
   description,
+  packageName = "",
   subcategory = "",
   category = "",
   attributes = {},
 }: {
   mfr: string
   description: string
+  packageName?: string
   subcategory?: string
   category?: string
   attributes?: Record<string, string>
@@ -120,6 +136,20 @@ export function getOpticalSensorType({
     MOTION_SUBCATEGORIES.includes(subcategory)
   )
     return "Optical Motion"
+  if (CAMERA_CANDIDATE_SUBCATEGORIES.includes(subcategory)) {
+    if (
+      CAMERA_SUBCATEGORIES.includes(subcategory) ||
+      CAMERA_MODELS.test(mfr) ||
+      CAMERA_ASSEMBLY.test(mfr) ||
+      CAMERA_ASSEMBLY.test(description) ||
+      (IMAGE_SENSOR_SUBCATEGORIES.includes(subcategory) &&
+        /^module$/i.test(packageName.trim()))
+    )
+      return "Camera Modules"
+    // The mixed Sensor Modules catalog also contains this bare BGA sensor.
+    if (subcategory === "Sensor Modules" && /^IMX335LQN-C$/i.test(mfr))
+      return "Image Sensors"
+  }
   if (OPTICAL_SUBCATEGORIES.includes(subcategory)) return subcategory
   if (
     category === "Optical Sensors" ||
@@ -221,9 +251,11 @@ export const opticalSensorTableSpec: DerivedTableSpec<OpticalSensor> = {
       } catch {
         // Optional metadata must not hide known optical sensors.
       }
+      const packageName = String(extra.package ?? component.package ?? "")
       const sensorType = getOpticalSensorType({
         mfr,
         description,
+        packageName,
         subcategory: source.source_subcategory ?? "",
         category: source.source_category ?? "",
         attributes: extra.attributes ?? {},
@@ -233,7 +265,7 @@ export const opticalSensorTableSpec: DerivedTableSpec<OpticalSensor> = {
         lcsc: Number(component.lcsc),
         mfr,
         description,
-        package: String(extra.package ?? component.package ?? ""),
+        package: packageName,
         sensor_type: sensorType,
         stock: Number(component.stock ?? 0),
         price1: extractMinQPrice(component.price),

@@ -35,6 +35,7 @@ DERIVED_TABLES=(
   boost_converter
   buck_boost_converter
   buzzer
+  camera
   capacitor
   dac
   diode
@@ -49,6 +50,7 @@ DERIVED_TABLES=(
   gyroscope
   header
   humidity_sensor
+  image_sensor
   hdmi_port
   io_expander
   jst_connector

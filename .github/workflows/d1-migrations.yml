@@ -182,14 +182,24 @@ jobs:
             exit 1
           fi
 
-      - name: Include pressure sensors in automatic builds and catalog or stock replacements
-        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
+      - name: Include related sensor archives
         run: |
-          # Keep archive-only parts when the live refresh replaces the D1 table.
           tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
-          if [[ ",${tables}," != *",pressure_sensor,"* ]]; then
-            echo "DERIVED_TABLES_LIST=${tables},pressure_sensor" >> "$GITHUB_ENV"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" || "${SYNC_SCOPE}" == "full_catalog" || "${SYNC_SCOPE}" == "stock_only" ]]; then
+            # Keep archive-only parts when the live refresh replaces the D1 tables.
+            required=(pressure_sensor humidity_sensor camera image_sensor)
+          elif [[ "${SYNC_SCOPE}" == "derived" && ( ",${tables}," == *",camera,"* || ",${tables}," == *",image_sensor,"* ) ]]; then
+            # A live update may move an LCSC number from one category to the other.
+            required=(camera image_sensor)
+          else
+            exit 0
           fi
+          for table in "${required[@]}"; do
+            if [[ ",${tables}," != *",${table},"* ]]; then
+              tables="${tables},${table}"
+            fi
+          done
+          echo "DERIVED_TABLES_LIST=${tables}" >> "$GITHUB_ENV"
 
       - name: Install database pipeline dependencies
         run: bun install
@@ -197,15 +207,6 @@ jobs:
       - name: Install Cloudflare worker dependencies
         working-directory: cf-proxy
         run: bun install --frozen-lockfile
-
-      - name: Include humidity sensors in automatic builds and catalog or stock replacements
-        if: github.event_name == 'push' || env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
-        run: |
-          # Keep archive-only parts when the live refresh replaces the D1 table.
-          tables="${DERIVED_TABLES_LIST//[[:space:]]/}"
-          if [[ ",${tables}," != *",humidity_sensor,"* ]]; then
-            echo "DERIVED_TABLES_LIST=${tables},humidity_sensor" >> "$GITHUB_ENV"
-          fi
 
       - name: Generate daily database cache key
         id: cache-date
@@ -266,7 +267,7 @@ jobs:
         run: bun scripts/refresh-ethernet-controllers.ts
 
       - name: Refresh all optical sensor types from the live JLCPCB catalog
-        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,')
+        if: env.SYNC_SCOPE != 'derived' || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',optical_sensor,') || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',camera,') || contains(format(',{0},', env.DERIVED_TABLES_LIST), ',image_sensor,')
         run: bun scripts/refresh-optical-sensors.ts
 
       - name: Refresh slide-switch stock directly from JLCPCB
@@ -407,7 +408,7 @@ jobs:
         if: env.SYNC_SCOPE == 'full_catalog' || env.SYNC_SCOPE == 'stock_only'
         env:
           SYNC_DERIVED_TABLES: "1"
-          DERIVED_TABLES_LIST: optical_sensor
+          DERIVED_TABLES_LIST: optical_sensor,camera,image_sensor
           REBUILD_DERIVED_TABLES: "0"
           SYNC_COMPONENT_CATALOG: "0"
           SYNC_SEARCH_INDEX: "0"
@@ -533,6 +534,10 @@ jobs:
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/components/list?search=C${SMOKE_TEST_LCSC}&json=true"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",optical_sensor,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/optical_sensors/list.json?sensor_type=Optical+Motion"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",camera,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/cameras/list.json"
+            elif [[ ",${DERIVED_TABLES_LIST}," == *",image_sensor,"* ]]; then
+              CACHE_BUST_URL="https://jlcsearch.tscircuit.com/image_sensors/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",stepper_motor_driver,"* ]]; then
               CACHE_BUST_URL="https://jlcsearch.tscircuit.com/stepper_motor_drivers/list.json"
             elif [[ ",${DERIVED_TABLES_LIST}," == *",linux_capable_processor,"* ]]; then

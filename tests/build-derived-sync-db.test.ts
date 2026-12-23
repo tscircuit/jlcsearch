@@ -307,6 +307,81 @@ describe("buildDerivedSyncDatabase", () => {
     output.close()
   })
 
+  test("builds separate cameras and image sensors with matching D1 schemas", async () => {
+    const { sourcePath, outputPath } = await createSourceDatabase()
+    const source = new Database(sourcePath)
+    source.exec(`
+      UPDATE jlc_components SET category = 'Sensors', subcategory = 'Image Sensors',
+        mfr = 'AR0144CSSC20SUKA0-CPBR', package = 'ODCSP-69', description = '',
+        attributes = '{"Sensor Type":"CMOS Image Sensor","Active Pixel Array":"1280Hx800V"}';
+      UPDATE lcsc_components SET attributes = '{"Features":"Global shutter"}';
+      INSERT INTO jlc_components VALUES (2, unixepoch(), 1, 1, 'Sensors',
+        'Ambient Light Sensors', 'BH1750FVI', 'SMD', 6, '', 'expand', 0,
+        unixepoch(), 'Ambient light sensor for cameras', '', 1200, '1-:0.5', '{}');
+      INSERT INTO jlc_components VALUES (359962, unixepoch(), 1, 1, 'Sensors',
+        'Sensor Modules', 'OV2640 Camera Board', '-', 0, '', 'expand', 0,
+        unixepoch(), 'Sensor Modules ROHS', '', 0, '', '{}');
+    `)
+    source.close()
+    await buildDerivedSyncDatabase({
+      sourcePath,
+      outputPath,
+      tableNames: ["camera", "image_sensor"],
+      logger: () => {},
+    })
+    const output = new Database(outputPath, { readonly: true })
+    const migrated = new Database(":memory:")
+    try {
+      const read = (table: "camera" | "image_sensor") =>
+        output
+          .query(`SELECT mfr, package, sensor_type, array_type, resolution, shutter,
+        stock, price1, is_preferred FROM ${table} ORDER BY lcsc`)
+          .all()
+      expect(read("image_sensor")).toEqual([
+        {
+          mfr: "AR0144CSSC20SUKA0-CPBR",
+          package: "ODCSP-69",
+          sensor_type: "CMOS",
+          array_type: "Area",
+          resolution: "1280x800",
+          shutter: "Global",
+          stock: 250,
+          price1: 1.25,
+          is_preferred: 1,
+        },
+      ])
+      expect(read("camera")).toEqual([
+        {
+          mfr: "OV2640 Camera Board",
+          package: "Module",
+          sensor_type: "CMOS",
+          array_type: "Area",
+          resolution: "1632x1220",
+          shutter: null,
+          stock: 0,
+          price1: null,
+          is_preferred: 0,
+        },
+      ])
+      migrated.exec(
+        await Bun.file(
+          "cf-proxy/migrations/0030_cameras_and_image_sensors.sql",
+        ).text(),
+      )
+      for (const table of ["camera", "image_sensor"]) {
+        for (const query of [
+          `SELECT name, upper(type), pk FROM pragma_table_info('${table}') ORDER BY cid`,
+          `SELECT name FROM pragma_index_list('${table}') ORDER BY name`,
+        ]) {
+          expect(migrated.query(query).all()).toEqual(output.query(query).all())
+        }
+      }
+    } finally {
+      migrated.close()
+      output.close()
+    }
+  })
+
   test("builds optical navigation sensors from mixed source-db-v2 categories", async () => {
     const { sourcePath, outputPath } = await createSourceDatabase()
     const source = new Database(sourcePath)

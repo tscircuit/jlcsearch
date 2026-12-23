@@ -1208,6 +1208,12 @@ export interface OpticalSensor {
   stock: number | null
 }
 
+export interface ImagingPart extends OpticalSensor {
+  array_type: string | null
+  resolution: string | null
+  shutter: string | null
+}
+
 export interface DB {
   accelerometer: Accelerometer
   adc: Adc
@@ -1254,6 +1260,8 @@ export interface DB {
   pcie_m2_connector: PcieM2Connector
   photo_diode: PhotoDiode
   optical_sensor: OpticalSensor
+  camera: ImagingPart
+  image_sensor: ImagingPart
   potentiometer: Potentiometer
   pressure_sensor: PressureSensor
   buzzer: Buzzer
