@@ -72,7 +72,7 @@ describe.each([
             expect(query.sql).toContain(`"${field}" = ?`)
             expect(query.parameters).toEqual([
               "Raspberry Pi",
-              "QFN",
+              "qfn",
               value === "true" ? 1 : 0,
               "ARM-M0",
               32,
@@ -82,7 +82,7 @@ describe.each([
             expect(query.sql).not.toContain(`"${field}" =`)
             expect(query.parameters).toEqual([
               "Raspberry Pi",
-              "QFN",
+              "qfn",
               "ARM-M0",
               32,
               16,

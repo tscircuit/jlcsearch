@@ -1,11 +1,11 @@
 import {
+  type CompiledQuery,
+  type DatabaseConnection,
   DummyDriver,
   Kysely,
   SqliteAdapter,
   SqliteIntrospector,
   SqliteQueryCompiler,
-  type CompiledQuery,
-  type DatabaseConnection,
 } from "kysely"
 import { describe, expect, it } from "vitest"
 import { getD1Handler } from "../src/d1-routes"
@@ -85,9 +85,9 @@ describe("Buzzers route", () => {
         query.sql.startsWith('SELECT * FROM "buzzer"'),
       )
       expect(partsQuery?.sql).toBe(
-        'SELECT * FROM "buzzer" WHERE "package" = ? AND "is_basic" = ? AND "is_preferred" = ? ORDER BY stock DESC LIMIT 100',
+        "SELECT * FROM \"buzzer\" WHERE REPLACE(REPLACE(LOWER(\"package\"), '-', ''), '_', '') = ? AND \"is_basic\" = ? AND \"is_preferred\" = ? ORDER BY stock DESC LIMIT 100",
       )
-      expect(partsQuery?.parameters).toEqual(["SMD", 0, 1])
+      expect(partsQuery?.parameters).toEqual(["smd", 0, 1])
 
       compiledQueries.length = 0
       await handler!(db, { package: "All" })
@@ -160,8 +160,10 @@ describe("Buzzers route", () => {
       })
       expect(partsQueries).toHaveLength(2)
       for (const query of partsQueries) {
-        expect(query.sql).toContain('WHERE "package" = ?')
-        expect(query.parameters).toEqual(["SMD"])
+        expect(query.sql).toContain(
+          "WHERE REPLACE(REPLACE(LOWER(\"package\"), '-', ''), '_', '') = ?",
+        )
+        expect(query.parameters).toEqual(["smd"])
       }
     } finally {
       await self.flushWaitUntil()
