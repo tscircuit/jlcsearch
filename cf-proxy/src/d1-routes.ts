@@ -1,4 +1,4 @@
-import type { Kysely } from "kysely"
+import { sql, type Kysely } from "kysely"
 import type { CacheService } from "./cache-service"
 import type { DB } from "./db/types"
 import {
@@ -12,6 +12,8 @@ import {
   TFT_DISPLAY_DRIVER_SUBCATEGORIES,
 } from "./tft-display-drivers"
 import {
+  buildNormalizedPackageSql,
+  normalizePackageFilterValue,
   normalizeTableQueryParams,
   queryFilterOptions,
   queryTable,
@@ -79,53 +81,76 @@ const selectTftDriverCatalog = (
     .where((eb) => eb.or(patterns.map((pattern) => eb("mfr", "like", pattern))))
 }
 
+const executeWithPackageFallback = async <TRow>(
+  packageParam: string | undefined,
+  runQuery: (normalizePackage: boolean) => Promise<TRow[]>,
+): Promise<TRow[]> => {
+  const rows = await runQuery(false)
+  if (
+    rows.length === 0 &&
+    packageParam &&
+    normalizePackageFilterValue(packageParam) !== ""
+  ) {
+    return runQuery(true)
+  }
+  return rows
+}
+
 const getMicrocontrollerListHandler = (
   tableName: "arm_processor" | "risc_v_processor",
   responseKey: "arm_processors" | "risc_v_processors",
   coreFilter: "ARM%" | "RISC-V",
 ): D1Handler => {
   return async (db, params) => {
-    let query = db
-      .selectFrom("microcontroller")
-      .selectAll()
-      .limit(100)
-      .orderBy("stock", "desc")
+    const buildQuery = (normalizePackage: boolean) => {
+      let query = db
+        .selectFrom("microcontroller")
+        .selectAll()
+        .limit(100)
+        .orderBy("stock", "desc")
 
-    query =
-      coreFilter === "ARM%"
-        ? query.where("cpu_core", "like", coreFilter)
-        : query.where("cpu_core", "=", coreFilter)
+      query =
+        coreFilter === "ARM%"
+          ? query.where("cpu_core", "like", coreFilter)
+          : query.where("cpu_core", "=", coreFilter)
 
-    if (params.package) {
-      query = query.where("package", "=", params.package)
-    }
+      if (params.package) {
+        query = normalizePackage
+          ? query.where(
+              buildNormalizedPackageSql(sql.id("package"), params.package),
+            )
+          : query.where("package", "=", params.package)
+      }
 
-    const flashMin = parseFiniteNumber(params.flash_min)
-    if (flashMin !== null) {
-      query = query.where("flash_size_bytes", ">=", flashMin)
-    }
+      const flashMin = parseFiniteNumber(params.flash_min)
+      if (flashMin !== null) {
+        query = query.where("flash_size_bytes", ">=", flashMin)
+      }
 
-    const ramMin = parseFiniteNumber(params.ram_min)
-    if (ramMin !== null) {
-      query = query.where("ram_size_bytes", ">=", ramMin)
-    }
+      const ramMin = parseFiniteNumber(params.ram_min)
+      if (ramMin !== null) {
+        query = query.where("ram_size_bytes", ">=", ramMin)
+      }
 
-    switch (params.interface) {
-      case "uart":
-        query = query.where("has_uart", "=", 1)
-        break
-      case "i2c":
-        query = query.where("has_i2c", "=", 1)
-        break
-      case "spi":
-        query = query.where("has_spi", "=", 1)
-        break
-      case "can":
-        query = query.where("has_can", "=", 1)
-        break
-      case "usb":
-        query = query.where("has_usb", "=", 1)
-        break
+      switch (params.interface) {
+        case "uart":
+          query = query.where("has_uart", "=", 1)
+          break
+        case "i2c":
+          query = query.where("has_i2c", "=", 1)
+          break
+        case "spi":
+          query = query.where("has_spi", "=", 1)
+          break
+        case "can":
+          query = query.where("has_can", "=", 1)
+          break
+        case "usb":
+          query = query.where("has_usb", "=", 1)
+          break
+      }
+
+      return query
     }
 
     let packageQuery = db
@@ -142,7 +167,9 @@ const getMicrocontrollerListHandler = (
 
     const [packages, mcus] = await Promise.all([
       packageQuery.execute(),
-      query.execute(),
+      executeWithPackageFallback(params.package, (normalizePackage) =>
+        buildQuery(normalizePackage).execute(),
+      ),
     ])
 
     return {
@@ -180,20 +207,28 @@ const getMicrocontrollerListHandler = (
 
 const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
   "/analog_switches/list": async (db, params) => {
-    let query = db
-      .selectFrom("analog_multiplexer")
-      .selectAll()
-      .where("num_channels", "<=", 2)
-      .limit(100)
-      .orderBy("stock", "desc")
+    const buildQuery = (normalizePackage: boolean) => {
+      let query = db
+        .selectFrom("analog_multiplexer")
+        .selectAll()
+        .where("num_channels", "<=", 2)
+        .limit(100)
+        .orderBy("stock", "desc")
 
-    if (params.package) {
-      query = query.where("package", "=", params.package)
-    }
+      if (params.package) {
+        query = normalizePackage
+          ? query.where(
+              buildNormalizedPackageSql(sql.id("package"), params.package),
+            )
+          : query.where("package", "=", params.package)
+      }
 
-    const channels = parseFiniteNumber(params.channels)
-    if (channels !== null) {
-      query = query.where("num_channels", "=", channels)
+      const channels = parseFiniteNumber(params.channels)
+      if (channels !== null) {
+        query = query.where("num_channels", "=", channels)
+      }
+
+      return query
     }
 
     const [packages, channelOptions, switches] = await Promise.all([
@@ -213,7 +248,9 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .where("num_channels", "is not", null)
         .orderBy("num_channels")
         .execute(),
-      query.execute(),
+      executeWithPackageFallback(params.package, (normalizePackage) =>
+        buildQuery(normalizePackage).execute(),
+      ),
     ])
 
     return {
@@ -258,28 +295,36 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
     "RISC-V",
   ),
   "/microphones/list": async (db, params) => {
-    let query = db
-      .selectFrom("component_catalog")
-      .select([
-        "lcsc",
-        "mfr",
-        "package",
-        "description",
-        "stock",
-        "price",
-        "subcategory",
-      ])
-      .where("stock", ">", 0)
-      .where("subcategory", "in", [...MICROPHONE_SUBCATEGORIES])
-      .orderBy("stock", "desc")
-      .limit(100)
+    const buildQuery = (normalizePackage: boolean) => {
+      let query = db
+        .selectFrom("component_catalog")
+        .select([
+          "lcsc",
+          "mfr",
+          "package",
+          "description",
+          "stock",
+          "price",
+          "subcategory",
+        ])
+        .where("stock", ">", 0)
+        .where("subcategory", "in", [...MICROPHONE_SUBCATEGORIES])
+        .orderBy("stock", "desc")
+        .limit(100)
 
-    if (params.package) {
-      query = query.where("package", "=", params.package)
-    }
+      if (params.package) {
+        query = normalizePackage
+          ? query.where(
+              buildNormalizedPackageSql(sql.id("package"), params.package),
+            )
+          : query.where("package", "=", params.package)
+      }
 
-    if (params.microphone_type && params.microphone_type !== "all") {
-      query = query.where("subcategory", "=", params.microphone_type)
+      if (params.microphone_type && params.microphone_type !== "all") {
+        query = query.where("subcategory", "=", params.microphone_type)
+      }
+
+      return query
     }
 
     const [packages, microphones] = await Promise.all([
@@ -291,7 +336,9 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .where("package", "is not", null)
         .orderBy("package")
         .execute(),
-      query.execute(),
+      executeWithPackageFallback(params.package, (normalizePackage) =>
+        buildQuery(normalizePackage).execute(),
+      ),
     ])
 
     return {
@@ -319,33 +366,41 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
     }
   },
   "/lcd_drivers/list": async (db, params) => {
-    let query = db
-      .selectFrom("component_catalog")
-      .select([
-        "lcsc",
-        "mfr",
-        "package",
-        "description",
-        "stock",
-        "price",
-        "basic",
-        "preferred",
-        "extra",
-      ])
-      .where("stock", ">", 0)
-      .where("subcategory", "=", LCD_DRIVER_SUBCATEGORY)
-      .orderBy("stock", "desc")
+    const buildQuery = (normalizePackage: boolean) => {
+      let query = db
+        .selectFrom("component_catalog")
+        .select([
+          "lcsc",
+          "mfr",
+          "package",
+          "description",
+          "stock",
+          "price",
+          "basic",
+          "preferred",
+          "extra",
+        ])
+        .where("stock", ">", 0)
+        .where("subcategory", "=", LCD_DRIVER_SUBCATEGORY)
+        .orderBy("stock", "desc")
 
-    if (params.package) {
-      query = query.where("package", "=", params.package)
-    }
+      if (params.package) {
+        query = normalizePackage
+          ? query.where(
+              buildNormalizedPackageSql(sql.id("package"), params.package),
+            )
+          : query.where("package", "=", params.package)
+      }
 
-    if (params.is_basic === "true" || params.is_basic === "1") {
-      query = query.where("basic", "=", 1)
-    }
+      if (params.is_basic === "true" || params.is_basic === "1") {
+        query = query.where("basic", "=", 1)
+      }
 
-    if (params.is_preferred === "true" || params.is_preferred === "1") {
-      query = query.where("preferred", "=", 1)
+      if (params.is_preferred === "true" || params.is_preferred === "1") {
+        query = query.where("preferred", "=", 1)
+      }
+
+      return query
     }
 
     const [packages, resolutionSources, lcdDrivers] = await Promise.all([
@@ -363,7 +418,9 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .where("stock", ">", 0)
         .where("subcategory", "=", LCD_DRIVER_SUBCATEGORY)
         .execute(),
-      query.execute(),
+      executeWithPackageFallback(params.package, (normalizePackage) =>
+        buildQuery(normalizePackage).execute(),
+      ),
     ])
 
     const maxResolutionFilter =
@@ -407,32 +464,40 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
     }
   },
   "/tft_display_drivers/list": async (db, params) => {
-    let query = selectTftDriverCatalog(db, params.driver_type)
-      .select([
-        "lcsc",
-        "mfr",
-        "package",
-        "description",
-        "stock",
-        "price",
-        "basic",
-        "preferred",
-        "subcategory",
-        "extra",
-      ])
-      .where("stock", ">", 0)
-      .orderBy("stock", "desc")
+    const buildQuery = (normalizePackage: boolean) => {
+      let query = selectTftDriverCatalog(db, params.driver_type)
+        .select([
+          "lcsc",
+          "mfr",
+          "package",
+          "description",
+          "stock",
+          "price",
+          "basic",
+          "preferred",
+          "subcategory",
+          "extra",
+        ])
+        .where("stock", ">", 0)
+        .orderBy("stock", "desc")
 
-    if (params.package) {
-      query = query.where("package", "=", params.package)
-    }
+      if (params.package) {
+        query = normalizePackage
+          ? query.where(
+              buildNormalizedPackageSql(sql.id("package"), params.package),
+            )
+          : query.where("package", "=", params.package)
+      }
 
-    if (params.is_basic === "true" || params.is_basic === "1") {
-      query = query.where("basic", "=", 1)
-    }
+      if (params.is_basic === "true" || params.is_basic === "1") {
+        query = query.where("basic", "=", 1)
+      }
 
-    if (params.is_preferred === "true" || params.is_preferred === "1") {
-      query = query.where("preferred", "=", 1)
+      if (params.is_preferred === "true" || params.is_preferred === "1") {
+        query = query.where("preferred", "=", 1)
+      }
+
+      return query
     }
 
     const [packages, resolutionSources, tftDrivers] = await Promise.all([
@@ -446,7 +511,9 @@ const SPECIAL_D1_HANDLERS: Record<string, D1Handler> = {
         .select(["mfr", "description", "extra"])
         .where("stock", ">", 0)
         .execute(),
-      query.execute(),
+      executeWithPackageFallback(params.package, (normalizePackage) =>
+        buildQuery(normalizePackage).execute(),
+      ),
     ])
 
     const maxResolutionFilter =
