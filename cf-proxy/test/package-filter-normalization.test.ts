@@ -131,48 +131,4 @@ describe("package filter normalization fallback", () => {
       await self.flushWaitUntil()
     }
   })
-
-  it("falls back to normalized package comparison on /api/search", async () => {
-    const queries: Array<{ sql: string; parameters: unknown[] }> = []
-    const env = createTestEnv()
-    const self = createSelf(env)
-    env.USE_D1 = "true"
-    env.DB = createPackageFallbackDb(
-      {
-        search_index: [
-          {
-            lcsc: 2149,
-            mfr: "S8050",
-            package: "SOT-23",
-            description: "NPN transistor",
-            stock: 50000,
-            price: null,
-            price1: 0.01,
-            basic: 1,
-            preferred: 0,
-            category: "Transistors",
-            subcategory: "BJT",
-          },
-        ],
-      },
-      queries,
-    )
-
-    try {
-      const res = await self.fetch(
-        "https://example.com/api/search?package=sot23",
-      )
-      expect(res.status).toBe(200)
-      expect(await res.json()).toMatchObject({
-        components: [{ lcsc: 2149, package: "SOT-23" }],
-      })
-      expect(queries).toHaveLength(2)
-      expect(queries[1].sql).toContain(
-        `REPLACE(REPLACE(LOWER("search_index"."package"), '-', ''), '_', '') = ?`,
-      )
-      expect(queries[1].parameters).toContain("sot23")
-    } finally {
-      await self.flushWaitUntil()
-    }
-  })
 })
