@@ -734,6 +734,31 @@ describe("extractMinQPrice", () => {
   test("reads source-db-v2 price CSV", () => {
     expect(extractMinQPrice("10-:0.75,1-9:1.25")).toBe(1.25)
   })
+
+  test("sorts unsorted JSON price tiers by qFrom", () => {
+    expect(
+      extractMinQPrice(
+        JSON.stringify([
+          { qFrom: 10, qTo: null, price: 0.75 },
+          { qFrom: 1, qTo: 9, price: 1.25 },
+        ]),
+      ),
+    ).toBe(1.25)
+  })
+
+  test("skips null or malformed JSON tiers and returns null when none are valid", () => {
+    expect(
+      extractMinQPrice(
+        JSON.stringify([
+          { qFrom: 1, qTo: 9, price: null },
+          { qFrom: 10, qTo: null, price: 0.75 },
+        ]),
+      ),
+    ).toBe(0.75)
+    expect(extractMinQPrice("[]")).toBeNull()
+    expect(extractMinQPrice(JSON.stringify([{ qFrom: 1 }]))).toBeNull()
+    expect(extractMinQPrice("0.75")).toBe(0.75)
+  })
 })
 
 test("refuses to overwrite the recovery source before touching either database", async () => {
