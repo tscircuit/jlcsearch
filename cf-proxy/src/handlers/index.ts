@@ -1,4 +1,4 @@
-import { Kysely, sql, type RawBuilder } from "kysely"
+import { Kysely, sql, type RawBuilder, type SqlBool } from "kysely"
 import type { DB } from "../db/types"
 
 export type QueryParams = Record<string, string>
@@ -78,6 +78,15 @@ const normalizeJsonRow = (
     }),
   )
 
+export const normalizePackageFilterValue = (value: string): string =>
+  value.trim().toLowerCase().replace(/[-_]/g, "")
+
+export const buildNormalizedPackageSql = (
+  column: RawBuilder<unknown>,
+  value: string,
+): RawBuilder<SqlBool> =>
+  sql<SqlBool>`REPLACE(REPLACE(LOWER(${column}), '-', ''), '_', '') = ${normalizePackageFilterValue(value)}`
+
 /**
  * Generic query handler that builds a query based on table name and params.
  * Uses parameterized queries to prevent SQL injection.
@@ -93,114 +102,6 @@ export async function queryTable(
     throw new Error(`Unknown table: ${tableName}`)
   }
 
-  // Build WHERE conditions using Kysely's sql template tag for safe parameterization
-  const conditions: RawBuilder<unknown>[] = []
-
-  // Apply filters based on config
-  for (const [paramName, fieldConfig] of Object.entries(config.filters)) {
-    const value = params[paramName]
-    if (value === undefined || value === "" || value === "All") continue
-
-    const {
-      field,
-      type,
-      operator = "=",
-      maxField,
-      fallbackField,
-      relativeToParam,
-    } = fieldConfig
-
-    // Validate operator
-    if (!ALLOWED_OPERATORS.has(operator)) {
-      throw new Error(`Invalid operator: ${operator}`)
-    }
-
-    // Use sql.id for column names to prevent injection
-    const column = sql.id(field)
-
-    if (type === "string") {
-      if (operator === "=") {
-        conditions.push(sql`${column} = ${value}`)
-      } else if (operator === ">=") {
-        conditions.push(sql`${column} >= ${value}`)
-      } else if (operator === "<=") {
-        conditions.push(sql`${column} <= ${value}`)
-      }
-    } else if (type === "number") {
-      const numValue = parseFloat(value)
-      if (!isNaN(numValue)) {
-        if (operator === "=") {
-          conditions.push(sql`${column} = ${numValue}`)
-        } else if (operator === ">=") {
-          conditions.push(sql`${column} >= ${numValue}`)
-        } else if (operator === "<=") {
-          conditions.push(sql`${column} <= ${numValue}`)
-        } else if (operator === ">") {
-          conditions.push(sql`${column} > ${numValue}`)
-        } else if (operator === "<") {
-          conditions.push(sql`${column} < ${numValue}`)
-        }
-      }
-    } else if (type === "boolean") {
-      const boolValue = value === "true" || value === "1" ? 1 : 0
-      if (field === "in_stock" && config.preserveUnknownStock)
-        conditions.push(sql`stock IS NOT NULL`)
-      conditions.push(sql`${column} = ${boolValue}`)
-    } else if (type === "number_tolerance") {
-      // For resistance/capacitance with tolerance
-      const numValue = parseFloat(value)
-      if (!isNaN(numValue)) {
-        const delta = numValue * 0.0001
-        conditions.push(sql`${column} >= ${numValue - delta}`)
-        conditions.push(sql`${column} <= ${numValue + delta}`)
-      }
-    } else if (type === "number_range_contains") {
-      const numValue = parseFloat(value)
-      if (!isNaN(numValue)) {
-        if (!maxField) {
-          throw new Error(`Missing maxField for range filter: ${paramName}`)
-        }
-
-        const maxColumn = sql.id(maxField)
-        if (fallbackField) {
-          const fallbackColumn = sql.id(fallbackField)
-          conditions.push(sql`(
-            (${column} IS NOT NULL AND ${maxColumn} IS NOT NULL
-              AND ${column} <= ${numValue} AND ${maxColumn} >= ${numValue})
-            OR
-            ((${column} IS NULL OR ${maxColumn} IS NULL)
-              AND ${fallbackColumn} = ${numValue})
-          )`)
-        } else {
-          conditions.push(
-            sql`${column} <= ${numValue} AND ${maxColumn} >= ${numValue}`,
-          )
-        }
-      }
-    } else if (type === "number_distance_from_param") {
-      const maxDistance = parseFloat(value)
-      const relativeValue = relativeToParam
-        ? parseFloat(params[relativeToParam] ?? "")
-        : Number.NaN
-      if (
-        Number.isFinite(maxDistance) &&
-        maxDistance >= 0 &&
-        Number.isFinite(relativeValue)
-      ) {
-        conditions.push(sql`${column} IS NOT NULL`)
-        conditions.push(sql`${column} >= ${relativeValue - maxDistance}`)
-        conditions.push(sql`${column} <= ${relativeValue + maxDistance}`)
-      }
-    } else if (type === "number_excludes_ranges") {
-      for (const [rangeMin, rangeMax] of parseNumberRanges(value)) {
-        conditions.push(
-          sql`${column} IS NOT NULL AND (${column} < ${rangeMin} OR ${column} > ${rangeMax})`,
-        )
-      }
-    }
-  }
-
-  // Build the final query
   const table = sql.id(tableName)
   const targetSortValue = config.targetSort
     ? parseFloat(params[config.targetSort.param] ?? "")
@@ -209,17 +110,143 @@ export async function queryTable(
     config.targetSort && Number.isFinite(targetSortValue)
       ? sql`${sql.id(config.targetSort.field)} IS NULL ASC, ABS(${sql.id(config.targetSort.field)} - ${targetSortValue}) ASC, stock DESC`
       : sql`stock DESC`
-  let query: RawBuilder<unknown>
 
-  if (conditions.length === 0) {
-    query = sql`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT 100`
-  } else {
-    // Join conditions with AND
-    const whereClause = sql.join(conditions, sql` AND `)
-    query = sql`SELECT * FROM ${table} WHERE ${whereClause} ORDER BY ${orderBy} LIMIT 100`
+  const buildSelectQuery = (normalizePackage: boolean) => {
+    // Build WHERE conditions using Kysely's sql template tag for safe parameterization
+    const conditions: RawBuilder<unknown>[] = []
+    let hasPackageEqualityFilter = false
+
+    // Apply filters based on config
+    for (const [paramName, fieldConfig] of Object.entries(config.filters)) {
+      const value = params[paramName]
+      if (value === undefined || value === "" || value === "All") continue
+
+      const {
+        field,
+        type,
+        operator = "=",
+        maxField,
+        fallbackField,
+        relativeToParam,
+      } = fieldConfig
+
+      // Validate operator
+      if (!ALLOWED_OPERATORS.has(operator)) {
+        throw new Error(`Invalid operator: ${operator}`)
+      }
+
+      // Use sql.id for column names to prevent injection
+      const column = sql.id(field)
+
+      if (type === "string") {
+        if (operator === "=") {
+          if (paramName === "package") {
+            hasPackageEqualityFilter = true
+            conditions.push(
+              normalizePackage
+                ? buildNormalizedPackageSql(column, value)
+                : sql`${column} = ${value}`,
+            )
+          } else {
+            conditions.push(sql`${column} = ${value}`)
+          }
+        } else if (operator === ">=") {
+          conditions.push(sql`${column} >= ${value}`)
+        } else if (operator === "<=") {
+          conditions.push(sql`${column} <= ${value}`)
+        }
+      } else if (type === "number") {
+        const numValue = parseFloat(value)
+        if (!isNaN(numValue)) {
+          if (operator === "=") {
+            conditions.push(sql`${column} = ${numValue}`)
+          } else if (operator === ">=") {
+            conditions.push(sql`${column} >= ${numValue}`)
+          } else if (operator === "<=") {
+            conditions.push(sql`${column} <= ${numValue}`)
+          } else if (operator === ">") {
+            conditions.push(sql`${column} > ${numValue}`)
+          } else if (operator === "<") {
+            conditions.push(sql`${column} < ${numValue}`)
+          }
+        }
+      } else if (type === "boolean") {
+        const boolValue = value === "true" || value === "1" ? 1 : 0
+        if (field === "in_stock" && config.preserveUnknownStock)
+          conditions.push(sql`stock IS NOT NULL`)
+        conditions.push(sql`${column} = ${boolValue}`)
+      } else if (type === "number_tolerance") {
+        // For resistance/capacitance with tolerance
+        const numValue = parseFloat(value)
+        if (!isNaN(numValue)) {
+          const delta = numValue * 0.0001
+          conditions.push(sql`${column} >= ${numValue - delta}`)
+          conditions.push(sql`${column} <= ${numValue + delta}`)
+        }
+      } else if (type === "number_range_contains") {
+        const numValue = parseFloat(value)
+        if (!isNaN(numValue)) {
+          if (!maxField) {
+            throw new Error(`Missing maxField for range filter: ${paramName}`)
+          }
+
+          const maxColumn = sql.id(maxField)
+          if (fallbackField) {
+            const fallbackColumn = sql.id(fallbackField)
+            conditions.push(sql`(
+            (${column} IS NOT NULL AND ${maxColumn} IS NOT NULL
+              AND ${column} <= ${numValue} AND ${maxColumn} >= ${numValue})
+            OR
+            ((${column} IS NULL OR ${maxColumn} IS NULL)
+              AND ${fallbackColumn} = ${numValue})
+          )`)
+          } else {
+            conditions.push(
+              sql`${column} <= ${numValue} AND ${maxColumn} >= ${numValue}`,
+            )
+          }
+        }
+      } else if (type === "number_distance_from_param") {
+        const maxDistance = parseFloat(value)
+        const relativeValue = relativeToParam
+          ? parseFloat(params[relativeToParam] ?? "")
+          : Number.NaN
+        if (
+          Number.isFinite(maxDistance) &&
+          maxDistance >= 0 &&
+          Number.isFinite(relativeValue)
+        ) {
+          conditions.push(sql`${column} IS NOT NULL`)
+          conditions.push(sql`${column} >= ${relativeValue - maxDistance}`)
+          conditions.push(sql`${column} <= ${relativeValue + maxDistance}`)
+        }
+      } else if (type === "number_excludes_ranges") {
+        for (const [rangeMin, rangeMax] of parseNumberRanges(value)) {
+          conditions.push(
+            sql`${column} IS NOT NULL AND (${column} < ${rangeMin} OR ${column} > ${rangeMax})`,
+          )
+        }
+      }
+    }
+
+    const query =
+      conditions.length === 0
+        ? sql`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT 100`
+        : sql`SELECT * FROM ${table} WHERE ${sql.join(conditions, sql` AND `)} ORDER BY ${orderBy} LIMIT 100`
+
+    return { query, hasPackageEqualityFilter }
   }
 
-  const result = await query.execute(db)
+  const exact = buildSelectQuery(false)
+  let result = await exact.query.execute(db)
+  if (
+    result.rows.length === 0 &&
+    exact.hasPackageEqualityFilter &&
+    normalizePackageFilterValue(params.package ?? "") !== ""
+  ) {
+    result = await buildSelectQuery(true).query.execute(db)
+  }
+
   return (result.rows as Array<Record<string, unknown>>).map((row) => {
     // Stock expiry clears the quantity and resets in_stock to zero.
     if (config.preserveUnknownStock && row.stock === null) row.in_stock = null

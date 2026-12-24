@@ -1,5 +1,9 @@
 import { sql, type Kysely, type RawBuilder } from "kysely"
 import type { DB } from "./db/types"
+import {
+  buildNormalizedPackageSql,
+  normalizePackageFilterValue,
+} from "./handlers"
 import { buildSearchTokenGroups } from "./search-query"
 import { exactLcsc } from "./requested-stock"
 
@@ -91,7 +95,11 @@ const tokenAlternatives = (group: string[]) =>
     ),
   )
 
-export const validateSearchQuery = (params: SearchQueryParams) => {
+export const validateSearchQuery = (
+  params: SearchQueryParams,
+  options: { includePackageInFts?: boolean } = {},
+) => {
+  const { includePackageInFts = true } = options
   const raw = params.q?.trim() ?? ""
   // SQLite's FTS parser treats NUL as a terminator, even inside a quoted phrase.
   if (raw.includes("\0")) {
@@ -134,6 +142,7 @@ export const validateSearchQuery = (params: SearchQueryParams) => {
   // Catalog search text includes the package. Use simple package codes to
   // narrow an existing text search while keeping the exact SQL filter.
   if (
+    includePackageInFts &&
     indexedGroups.length &&
     params.package &&
     /^[a-z0-9-]{3,64}$/i.test(params.package)
@@ -174,92 +183,117 @@ export async function searchIndex(
   db: Kysely<DB>,
   params: SearchQueryParams,
 ): Promise<SearchRow[]> {
-  const { raw, limit, tokenGroups, match } = validateSearchQuery(params)
-  const conditions: RawBuilder<unknown>[] =
-    exactLcsc(params.q) !== null ? [] : [sql`search_index.stock > 0`]
-  const textSearchConditions: RawBuilder<unknown>[] = []
+  const runSearch = async (normalizePackage: boolean): Promise<SearchRow[]> => {
+    const { raw, limit, tokenGroups, match } = validateSearchQuery(params, {
+      includePackageInFts: !normalizePackage,
+    })
+    const conditions: RawBuilder<unknown>[] =
+      exactLcsc(params.q) !== null ? [] : [sql`search_index.stock > 0`]
+    const textSearchConditions: RawBuilder<unknown>[] = []
 
-  if (params.package) {
-    conditions.push(sql`search_index.package = ${params.package}`)
-  }
-
-  if (params.subcategory_name) {
-    conditions.push(sql`search_index.subcategory = ${params.subcategory_name}`)
-  }
-
-  if (params.is_basic === "true" || params.is_basic === "1") {
-    conditions.push(sql`search_index.basic = 1`)
-  }
-
-  if (params.is_preferred === "true" || params.is_preferred === "1") {
-    conditions.push(sql`search_index.preferred = 1`)
-  }
-
-  if (raw) {
-    if (/^c?\d+$/i.test(raw)) {
-      const normalized = raw.toLowerCase().startsWith("c") ? raw.slice(1) : raw
-      const lcsc = Number.parseInt(normalized, 10)
-      if (!Number.isNaN(lcsc)) {
-        conditions.push(sql`search_index.lcsc = ${lcsc}`)
-      }
-    } else {
-      textSearchConditions.push(
-        ...buildTokenGroupConditions(
-          tokenGroups,
-          sql`search_index.search_text`,
-        ),
+    if (params.package) {
+      conditions.push(
+        normalizePackage
+          ? buildNormalizedPackageSql(
+              sql.ref("search_index.package"),
+              params.package,
+            )
+          : sql`search_index.package = ${params.package}`,
       )
     }
-  }
 
-  const selectSql = sql`
-    SELECT
-      search_index.lcsc,
-      search_index.mfr,
-      search_index.package,
-      search_index.description,
-      search_index.stock,
-      search_index.price,
-      search_index.price1,
-      search_index.basic,
-      search_index.preferred,
-      search_index.category,
-      search_index.subcategory
-    FROM search_index
-  `
-  const orderLimitSql = sql`
-    ORDER BY search_index.stock DESC
-    LIMIT ${limit}
-  `
+    if (params.subcategory_name) {
+      conditions.push(
+        sql`search_index.subcategory = ${params.subcategory_name}`,
+      )
+    }
 
-  if (match) {
-    // Scanning the catalog while FTS is unavailable competes with its rebuild.
-    // Cache hits are served before this function; exact LCSC lookups skip FTS.
-    if (!(await isFtsSearchReady(db))) throw new SearchUnavailableError()
+    if (params.is_basic === "true" || params.is_basic === "1") {
+      conditions.push(sql`search_index.basic = 1`)
+    }
 
-    const ftsQuery = sql`
+    if (params.is_preferred === "true" || params.is_preferred === "1") {
+      conditions.push(sql`search_index.preferred = 1`)
+    }
+
+    if (raw) {
+      if (/^c?\d+$/i.test(raw)) {
+        const normalized = raw.toLowerCase().startsWith("c")
+          ? raw.slice(1)
+          : raw
+        const lcsc = Number.parseInt(normalized, 10)
+        if (!Number.isNaN(lcsc)) {
+          conditions.push(sql`search_index.lcsc = ${lcsc}`)
+        }
+      } else {
+        textSearchConditions.push(
+          ...buildTokenGroupConditions(
+            tokenGroups,
+            sql`search_index.search_text`,
+          ),
+        )
+      }
+    }
+
+    const selectSql = sql`
+      SELECT
+        search_index.lcsc,
+        search_index.mfr,
+        search_index.package,
+        search_index.description,
+        search_index.stock,
+        search_index.price,
+        search_index.price1,
+        search_index.basic,
+        search_index.preferred,
+        search_index.category,
+        search_index.subcategory
+      FROM search_index
+    `
+    const orderLimitSql = sql`
+      ORDER BY search_index.stock DESC
+      LIMIT ${limit}
+    `
+
+    if (match) {
+      // Scanning the catalog while FTS is unavailable competes with its rebuild.
+      // Cache hits are served before this function; exact LCSC lookups skip FTS.
+      if (!(await isFtsSearchReady(db))) throw new SearchUnavailableError()
+
+      const ftsQuery = sql`
+        ${selectSql}
+        JOIN search_index_fts ON search_index_fts.rowid = search_index.lcsc
+        WHERE search_index_fts MATCH ${match}
+          AND ${buildWhereClause([...conditions, ...textSearchConditions])}
+        ${orderLimitSql}
+      `
+
+      try {
+        const result = await ftsQuery.execute(db)
+        return result.rows as SearchRow[]
+      } catch (error) {
+        if (isMissingFtsSearchTable(error)) throw new SearchUnavailableError()
+        throw error
+      }
+    }
+
+    const query = sql`
       ${selectSql}
-      JOIN search_index_fts ON search_index_fts.rowid = search_index.lcsc
-      WHERE search_index_fts MATCH ${match}
-        AND ${buildWhereClause([...conditions, ...textSearchConditions])}
+      WHERE ${buildWhereClause(conditions)}
       ${orderLimitSql}
     `
 
-    try {
-      const result = await ftsQuery.execute(db)
-      return result.rows as SearchRow[]
-    } catch (error) {
-      if (isMissingFtsSearchTable(error)) throw new SearchUnavailableError()
-      throw error
-    }
+    const result = await query.execute(db)
+    return result.rows as SearchRow[]
   }
 
-  const query = sql`
-    ${selectSql}
-    WHERE ${buildWhereClause(conditions)}
-    ${orderLimitSql}
-  `
-
-  const result = await query.execute(db)
-  return result.rows as SearchRow[]
+  const exactRows = await runSearch(false)
+  if (
+    exactRows.length === 0 &&
+    params.package &&
+    normalizePackageFilterValue(params.package) !== ""
+  ) {
+    return runSearch(true)
+  }
+  return exactRows
 }
