@@ -59,6 +59,11 @@ export const mosfetTableSpec: DerivedTableSpec<Mosfet> = {
           return result?.value || undefined
         }
 
+        const tempRange = (
+          attrs["Operating Temperature"] ?? attrs["Operating temperature"]
+        )?.split("~")
+        const hasTempRange = tempRange?.length === 2
+
         return {
           lcsc: Number(c.lcsc),
           mfr: String(c.mfr || ""),
@@ -69,22 +74,24 @@ export const mosfetTableSpec: DerivedTableSpec<Mosfet> = {
           is_basic: Boolean(c.basic),
           is_preferred: Boolean(c.preferred),
           package: String(c.package || ""),
-          drain_source_voltage: parseValue(
-            attrs["Drain Source Voltage (Vdss)"],
-          ),
-          continuous_drain_current: parseValue(
-            attrs["Continuous Drain Current (Id)"],
-          ),
-          gate_threshold_voltage: parseValue(
-            attrs["Gate Threshold Voltage (Vgs(th)@Id)"],
-          ),
-          power_dissipation: parseValue(attrs["Power Dissipation (Pd)"]),
-          operating_temp_min: parseValue(
-            attrs["Operating temperature"]?.split("~")[0],
-          ),
-          operating_temp_max: parseValue(
-            attrs["Operating temperature"]?.split("~")[1],
-          ),
+          drain_source_voltage:
+            parseValue(attrs["Drain Source Voltage (Vdss)"]) ??
+            parseValue(attrs["Drain to Source Voltage"]),
+          continuous_drain_current:
+            parseValue(attrs["Continuous Drain Current (Id)"]) ??
+            parseValue(attrs["Current - Continuous Drain(Id)"]),
+          gate_threshold_voltage:
+            parseValue(attrs["Gate Threshold Voltage (Vgs(th)@Id)"]) ??
+            parseValue(attrs["Gate Threshold Voltage (Vgs(th))"]),
+          power_dissipation:
+            parseValue(attrs["Power Dissipation (Pd)"]) ??
+            parseValue(attrs["Pd - Power Dissipation"]),
+          operating_temp_min: hasTempRange
+            ? parseValue(tempRange[0])
+            : undefined,
+          operating_temp_max: hasTempRange
+            ? parseValue(tempRange[1])
+            : undefined,
           mounting_style: attrs["Mounting Style"],
           attributes: attrs,
         }
