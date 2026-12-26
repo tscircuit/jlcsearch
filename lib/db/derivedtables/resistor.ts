@@ -53,9 +53,13 @@ export const resistorTableSpec: DerivedTableSpec<Resistor> = {
       const power_watts = parseAndConvertSiUnit(rawPower).value as number
 
       // Extract additional fields
-      const maxVoltage = parseAndConvertSiUnit(
+      // Many listings carry this rating only as "Voltage-Supply(Max)", and
+      // some list "Overload Voltage (Max)" as "-"
+      const maxVoltage = (parseAndConvertSiUnit(
         extra?.attributes?.["Overload Voltage (Max)"],
-      ).value as number
+      ).value ||
+        parseAndConvertSiUnit(extra?.attributes?.["Voltage-Supply(Max)"])
+          .value) as number
       const numResistors =
         parseInt(extra?.attributes?.["Number of Resistors"]) || null
       const numPins = parseInt(extra?.attributes?.["Number of Pins"]) || null
