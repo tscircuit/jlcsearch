@@ -73,15 +73,20 @@ export const diodeTableSpec: DerivedTableSpec<Diode> = {
       // Parse forward voltage
       let forwardVoltage = null
       const rawForwardV =
-        attrs["Forward Voltage (Vf@If)"] || attrs["Forward Voltage (Vf)"]
+        attrs["Forward Voltage (Vf@If)"] ||
+        attrs["Forward Voltage (Vf)"] ||
+        attrs["Voltage - Forward(Vf@If)"]
       if (rawForwardV) {
-        const match = rawForwardV.match(/([\d.]+)V/)
-        if (match) forwardVoltage = parseFloat(match[1])
+        const match = rawForwardV.match(/([\d.]+)(m?)V/)
+        if (match) forwardVoltage = parseFloat(match[1]) / (match[2] ? 1000 : 1)
       }
 
       // Parse reverse voltage
       let reverseVoltage = null
-      const rawReverseV = attrs["Reverse Voltage (Vr)"]
+      const rawReverseV =
+        attrs["Reverse Voltage (Vr)"] ||
+        attrs["Voltage - DC Reverse(Vr)"] ||
+        attrs["Voltage - DC Reverse (Vr) (Max)"]
       if (rawReverseV) {
         const parsed = parseAndConvertSiUnit(rawReverseV).value
         if (parsed) reverseVoltage = parsed as number
@@ -89,7 +94,11 @@ export const diodeTableSpec: DerivedTableSpec<Diode> = {
 
       // Parse forward current
       let forwardCurrent = null
-      const rawForwardI = attrs["Average Rectified Current (Io)"]
+      const rawForwardI = [
+        attrs["Average Rectified Current (Io)"],
+        attrs["Current - Rectified"],
+        attrs["Rectified Current"],
+      ].find((v) => /\d/.test(v ?? ""))
       if (rawForwardI) {
         const parsed = parseAndConvertSiUnit(rawForwardI).value
         if (parsed) forwardCurrent = parsed as number
@@ -116,7 +125,9 @@ export const diodeTableSpec: DerivedTableSpec<Diode> = {
       // Parse temperature range
       let tempMin = null
       let tempMax = null
-      const rawTemp = attrs["Operating Temperature"]
+      const rawTemp =
+        attrs["Operating Temperature"] ||
+        attrs["Operating Junction Temperature Range"]
       if (rawTemp) {
         const match = rawTemp.match(/([-\d]+)℃~\+([-\d]+)℃/)
         if (match) {
@@ -127,10 +138,15 @@ export const diodeTableSpec: DerivedTableSpec<Diode> = {
 
       // Parse power dissipation
       let powerDissipation = null
-      const rawPower = attrs["Power Dissipation"]
+      const rawPower = [
+        attrs["Power Dissipation"],
+        attrs["Pd - Power Dissipation"],
+        attrs["Pd - Power Dissipation(Pd)"],
+      ].find((v) => /\d/.test(v ?? ""))
       if (rawPower) {
-        const parsed = parseAndConvertSiUnit(rawPower).value
-        if (parsed) powerDissipation = parsed as number
+        const match = rawPower.match(/([\d.]+)(m?)W/)
+        if (match)
+          powerDissipation = parseFloat(match[1]) / (match[2] ? 1000 : 1)
       }
 
       // Determine diode type and characteristics
